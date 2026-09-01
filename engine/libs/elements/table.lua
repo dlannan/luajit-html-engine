@@ -35,10 +35,7 @@ return {
 	end,
 	closed 		= function( g, style, xml)
 
-		print("------->> Closing table")
 		local telement 		= layout.getelement(xml.eid)
-		pprint(telement.table)
-
 		local columns = {}
 		for _, row in ipairs(telement.table) do
 			for col, td in ipairs(row) do
@@ -59,7 +56,7 @@ return {
 			end
 		end
 
-		common.defaultclose(g, style, xml)		
+		common.textclosed(g, style, xml)		
 	end,
 }
 

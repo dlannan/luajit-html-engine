@@ -385,9 +385,9 @@ end
 
 local function newlinebox(g, style)
 
+	g.cursor.element_top = g.cursor.top
 	g.cursor.top 	= g.cursor.top + style.linesize
 	-- Add in the collated margin from the bottom
-	g.cursor.element_top = g.cursor.top
 	g.cursor.top 	= g.cursor.top + style.margin.bottom
 
 	-- Return to leftmost + parent margin

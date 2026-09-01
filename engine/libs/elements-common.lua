@@ -99,7 +99,7 @@ end
 local function defaultclose( g, style )
 	
 	elementclose(g, style)	
-	-- This is no longer used, and is now handled by lineboxes. 
+	-- TODO: Lineboxes were being implemented - they are messy. To be replaced with lineboxes at some stage
 	g.cursor.left 	= g.frame.left
 	-- stepline(g, style)
 end	

@@ -26,9 +26,8 @@ return {
 
 		layout.updateelement(element.id, element)
 		
-		-- if(element.height > style.pstyle.linesize) then style.pstyle.linesize  = element.height end	
-		g.cursor.top = g.cursor.top + element.height
-		print(element.height, g.cursor.top)
+		if(element.height > style.pstyle.linesize) then style.pstyle.linesize  = element.height end	
+		-- g.cursor.top = g.cursor.top + element.height
 		common.stepline( g, style )
 	end,
 }

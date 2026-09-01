@@ -13,7 +13,7 @@ return {
 		libstyle.newlinebox(g, style, xml)
 	end,
 	closed 		= function( g, style, xml)
-		common.defaultclose( g, style )
+		common.elementclose( g, style )
 	end,
 }
 
