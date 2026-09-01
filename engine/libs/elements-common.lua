@@ -137,7 +137,7 @@ local function elementbuttonclose( g, style )
 
 	libstyle.applyspacing( g, style, element )
 
-	layout.updateelement(element.id, element)
+	layout.updatetext(element.id, element)
 	if(element.height > style.pstyle.linesize) then style.pstyle.linesize  = element.height end
 
 	elementclose(g, style, xml)

@@ -39,7 +39,7 @@ return {
 
 		element.height 		= tonumber(style.height)
 		--print(element.height)
-		layout.updateelement(element.id, element)
+		layout.updatetext(element.id, element)
 		
 		-- Return to leftmost + parent margin
 		g.cursor.left 	= g.cursor.left + element.width
