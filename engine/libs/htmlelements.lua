@@ -19,6 +19,13 @@ local common    			= require("engine.libs.elements-common")
 local libstyle  			= require("engine.libs.elements-style")
 local layout 				= require("engine.libs.htmllayout")
 
+-- Element behaviour	Reads cursor	Writes cursor	Spatial effect
+-- text	                top/left	    left	        consumes inline X
+-- heading	            top/left	    ?	            block flow
+-- div	                top/left	    ?	            establishes container
+-- button	            top/left	    ?	            expands around children
+-- absolute	            maybe	        no	            independent position
+
 ----------------------------------------------------------------------------------
 -- Heading elements 
 htmlelements["h1"]  		= require("engine.libs.elements.headings")

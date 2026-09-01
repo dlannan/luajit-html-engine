@@ -251,6 +251,7 @@ nodefuncs.pre = function( ctx, xml )
 	local this_node = nil
 
 	local g = { ctx=ctx, cursor = dom.ctx.cursor, frame = dom.ctx.frame, lineboxes = dom.ctx.lineboxes }
+
 	-- Check element names 
 	local label = nil
 	if( xml.label ) then label = string.lower(xml.label) end

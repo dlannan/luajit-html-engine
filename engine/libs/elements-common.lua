@@ -22,6 +22,7 @@ end
 
 local function elementclose( g, style, xml )
 
+	if(xml == nil) then return end
 	libstyle.close(g, style, xml)
 	if(style["background-color"]) then 
 		layout.addbackground( g, style, xml )
@@ -57,6 +58,9 @@ local function textclosed(g, style, xml)
 		style.pstyle.linesize  = style.height
 		g.cursor.element_top = g.cursor.top + style.height 
 	end	
+
+	local element 		= layout.getelement(style.elementid)
+	layout.updatetext(element.id, element)
 end 
 
 ----------------------------------------------------------------------------------
@@ -96,6 +100,7 @@ local function defaultclose( g, style )
 	
 	elementclose(g, style)	
 	-- This is no longer used, and is now handled by lineboxes. 
+	g.cursor.left 	= g.frame.left
 	-- stepline(g, style)
 end	
 

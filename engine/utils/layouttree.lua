@@ -2,37 +2,17 @@
 local utils     = require("lua.utils")
 
 local tinsert   = table.insert
-local trmeove   = table.remove
+local tremove   = table.remove
 
 ----------------------------------------------------------------------------------
 -- AABB Tree implementation in Lua with depth handling
-local LayoutTree    = {}
 local nodeid        = 0
 local object_lookup = {}
 
-LayoutTree.__index = LayoutTree
-
-----------------------------------------------------------------------------------
--- Helper function: Create a new AABB
-local function createAABB(minX, minY, maxX, maxY)
-    return { minX = minX, minY = minY, maxX = maxX, maxY = maxY }
-end
-
-----------------------------------------------------------------------------------
--- Helper function: Combine two AABBs
-local function combineAABB(aabb1, aabb2)
-    return createAABB(
-        math.min(aabb1.minX, aabb2.minX),
-        math.min(aabb1.minY, aabb2.minY),
-        math.max(aabb1.maxX, aabb2.maxX),
-        math.max(aabb1.maxY, aabb2.maxY)
-    )
-end
-
 ----------------------------------------------------------------------------------
 -- Create a new LayoutTree
-function LayoutTree.new()
-    return setmetatable({ root = nil }, LayoutTree)
+local function new()
+    return { root = nil }
 end
 
 ----------------------------------------------------------------------------------
@@ -53,6 +33,23 @@ local function createNode(aabb, object, depth)
 end
 
 ----------------------------------------------------------------------------------
+-- Helper function: Create a new AABB
+local function createAABB(minX, minY, maxX, maxY)
+    return { minX = minX, minY = minY, maxX = maxX, maxY = maxY }
+end
+
+----------------------------------------------------------------------------------
+-- Helper function: Combine two AABBs
+local function combineAABB(aabb1, aabb2)
+    return createAABB(
+        math.min(aabb1.minX, aabb2.minX),
+        math.min(aabb1.minY, aabb2.minY),
+        math.max(aabb1.maxX, aabb2.maxX),
+        math.max(aabb1.maxY, aabb2.maxY)
+    )
+end
+
+----------------------------------------------------------------------------------
 -- Recalculate the AABB for a node based on its children
 local function recalculateAABB(node)
     
@@ -67,17 +64,29 @@ local function recalculateAABB(node)
 end
 
 ----------------------------------------------------------------------------------
--- Add an object to the LayoutTree
-function LayoutTree:add(child, parent)
+-- Recalculate the AABB for a node based on its children
+local function recalculateAABBParents(node)
     
-    if not self.root then
+    local function traverseup( pnode )
+        if(pnode == nil) then return end
+        pnode.aabb = combineAABB( pnode.aabb, node.aabb )
+        traverseup(pnode.parent) 
+    end
+    traverseup(node.parent)
+end
+
+----------------------------------------------------------------------------------
+-- Add an object to the LayoutTree
+local function add(tree, child, parent)
+    
+    if not tree.root then
         -- Create root node if tree is empty
-        self.root = child
+        tree.root = child
         return
     end
 
     -- If we have a valid root, and an nil parent, then the child is a root child.
-    if(parent == nil) then parent = self.root end 
+    if(parent == nil) then parent = tree.root end 
     parent.aabb = combineAABB( child.aabb, parent.aabb )
     child.parent = parent 
     tinsert(parent.children, child)
@@ -85,7 +94,7 @@ end
 
 ----------------------------------------------------------------------------------
 -- Remove an object from the LayoutTree
-function LayoutTree:removeNode(node)
+local function remove_node(node)
 
     if(node.parent) then 
         local removal_idx = nil
@@ -103,13 +112,41 @@ end
 ----------------------------------------------------------------------------------
 -- Remove an object from the LayoutTree 
 --   But dont necessarily delete the children of th node!
-function LayoutTree:remove(object)
+local function remove(tree, object)
     local node = object_lookup[object]
-    return self:removeNode(node)
+    return remove_node(node)
 end
 
 ----------------------------------------------------------------------------------
-function LayoutTree:update(node, newAABB)
+
+local function recalculate_node_aabb(node)
+
+    if #node.children == 0 then
+        return node.aabb
+    end
+
+    local bounds = nil
+
+    for _, child in ipairs(node.children) do
+        if bounds then
+            bounds = combineAABB(bounds, child.aabb)
+        else
+            bounds = createAABB(
+                child.aabb.minX,
+                child.aabb.minY,
+                child.aabb.maxX,
+                child.aabb.maxY
+            )
+        end
+    end
+
+    node.aabb = bounds
+    return bounds
+end
+
+
+----------------------------------------------------------------------------------
+local function update(node, newAABB, countup)
 
     node.aabb.minX = newAABB.minX
     node.aabb.minY = newAABB.minY
@@ -118,6 +155,10 @@ function LayoutTree:update(node, newAABB)
 
     local function traverseup( pnode )
         if(pnode == nil) then return end
+        if(countup) then 
+            countup = countup - 1
+            if(countup < 0) then return end
+        end
         pnode.aabb = combineAABB( pnode.aabb, newAABB )
         traverseup(pnode.parent) 
     end
@@ -125,9 +166,50 @@ function LayoutTree:update(node, newAABB)
 end
 
 ----------------------------------------------------------------------------------
-function LayoutTree:print(node, depth)
+
+local function shuffle(node, oldAABB, newAABB)
+
+    if not node or not oldAABB or not newAABB then
+        return
+    end
+
+    local dx = newAABB.minX - oldAABB.minX
+    local dy = newAABB.minY - oldAABB.minY
+
+    -- Nothing to do for no movement
+    if dx == 0 and dy == 0 then return end 
+
+    node.aabb.minX = newAABB.minX
+    node.aabb.minY = newAABB.minY
+    node.aabb.maxX = newAABB.maxX
+    node.aabb.maxY = newAABB.maxY
+
+
+    local function translate(child)
+
+        pprint("in child...", child.id, child.aabb, child.object.attr.text)
+        child.aabb.minX = child.aabb.minX + dx
+        child.aabb.maxX = child.aabb.maxX + dx
+        child.aabb.minY = child.aabb.minY + dy
+        child.aabb.maxY = child.aabb.maxY + dy
+        child.object.pos.left = child.aabb.minX
+        child.object.pos.top = child.aabb.minY
+
+        for _, descendant in ipairs(child.children) do
+            translate(descendant)
+        end
+    end
+
+    for _, child in ipairs(node.children) do
+        translate(child)
+    end
+end
+
+
+----------------------------------------------------------------------------------
+local function print(tree, node, depth)
     depth = depth or 0
-    node = node or self.root  -- Start from root if not provided
+    node = node or tree.root  -- Start from root if not provided
 
     if not node then return end  -- Prevent recursion on nil nodes
 
@@ -144,7 +226,7 @@ function LayoutTree:print(node, depth)
     -- Recursively print children (only if they exist)
     if node.children then 
         for i,v in ipairs(node.children) do
-            self:print(v, depth + 1) 
+            tree:print(v, depth + 1) 
         end
     end
 end
@@ -163,7 +245,7 @@ end
 
 ----------------------------------------------------------------------------------
 -- Depth-based traversal for painter's algorithm
-function LayoutTree:traverseDepthBased()
+local function traverse_depth_based(tree)
     local result = {}
 
     local function collectNodes(node, res)
@@ -173,7 +255,7 @@ function LayoutTree:traverseDepthBased()
         end
     end
 
-    traverse(self.root, collectNodes, nil, result)
+    traverse(tree.root, collectNodes, nil, result)
 
     -- Sort by depth (descending, farthest first)
     table.sort(result, function(a, b)
@@ -185,7 +267,7 @@ function LayoutTree:traverseDepthBased()
 end
 
 ----------------------------------------------------------------------------------
-function LayoutTree:queryObjectId(oid)
+local function query_object_id(tree, oid)
     local result = nil
 
     local function oidtest(node, res)
@@ -200,12 +282,12 @@ function LayoutTree:queryObjectId(oid)
         end
     end
 
-    traverse(self.root, oidtest, nil, result)
+    traverse(tree.root, oidtest, nil, result)
     return result
 end
 
 ----------------------------------------------------------------------------------
-function LayoutTree:queryPoint(x, y)
+local function query_point(tree, x, y)
     local result = {}
 
     local function testaabb(node, res)
@@ -220,18 +302,37 @@ function LayoutTree:queryPoint(x, y)
         end
     end
 
-    traverse(self.root, testaabb, nil, result)
+    traverse(tree.root, testaabb, nil, result)
     return result
 end
 
 ----------------------------------------------------------------------------------
 
-LayoutTree.createAABB         = createAABB
-LayoutTree.createNode         = createNode
-LayoutTree.combineAABB        = combineAABB
-LayoutTree.recalculateAABB    = recalculateAABB
-LayoutTree.traverse           = traverse
+return {
 
-return LayoutTree
+    new                     = new,
+
+    createNode              = createNode,
+
+    createAABB              = createAABB,
+    combineAABB             = combineAABB,
+    recalculateAABB         = recalculateAABB,
+    recalculateAABBParents  = recalculateAABBParents,
+
+    add                     = add,
+    remove_node             = remove_node,
+    remove                  = remove,
+
+    recalculate_node_aabb   = recalculate_node_aabb,
+
+    update                  = update,
+    shuffle                 = shuffle,
+    print                   = print,
+
+    traverse                = traverse,
+    traverse_depth_based    = traverse_depth_based,
+    query_object_id         = query_object_id,
+    query_point             = query_point,
+}
 
 ----------------------------------------------------------------------------------

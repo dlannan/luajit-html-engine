@@ -13,7 +13,7 @@ return {
         if(style.pstyle) then 
             style.width = g.frame.width 
         end        
-		-- libstyle.checkmargins( g, style )
+		libstyle.checkmargins( g, style )
 		common.elementopen(g, style, xml)
 	end,
 	closed 		= function( g, style, xml)

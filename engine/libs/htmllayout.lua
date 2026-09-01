@@ -123,16 +123,31 @@ end
 
 ----------------------------------------------------------------------------------
 
-local function updateelement( eid, element )
+local function updateelement( eid, element, force_update )
 	-- Need to propagate the update to parents in tree
 	local node = element_nodes[eid]
-	local newaabb = ltreelib.createAABB(
-		element.pos.left, 
-		element.pos.top, 
-		element.pos.left + element.width,  
-		element.pos.top + element.height
-	)
-	ltree:update(node, newaabb)
+	local newaabb = { 
+		minX = element.pos.left,
+		minY = element.pos.top,
+		maxX = element.pos.left + element.width,
+		maxY = element.pos.top + element.height,
+	}
+	ltreelib.shuffle(node, node.aabb, newaabb)
+	if(force_update) then ltreelib.update(node, node.aabb) end
+end
+
+----------------------------------------------------------------------------------
+
+local function updatetext( eid, element )
+	-- Need to propagate the update to parents in tree
+	local node = element_nodes[eid]
+	local newaabb = { 
+		minX = element.pos.left,
+		minY = element.pos.top,
+		maxX = element.pos.left + element.width,
+		maxY = element.pos.top + element.height,
+	}
+	ltreelib.update(node, node.aabb, 2)
 end
 
 ----------------------------------------------------------------------------------
@@ -312,7 +327,7 @@ end
 function MouseMoved(ev) 
 
 	--print(ev.pos.x, ev.pos.y)
-	local results = ltree:queryPoint(ev.pos.x - layout.frame.left, ev.pos.y- layout.frame.top)
+	local results = ltreelib.query_point(ltree, ev.pos.x - layout.frame.left, ev.pos.y- layout.frame.top)
 	--print("Results: ", #results)
 end
 
@@ -363,7 +378,7 @@ local function addaabbnode( element, style )
 	local newaabb 	= ltreelib.createAABB(left, top, right, bottom)
 	local node 		= ltreelib.createNode(newaabb, element, zindex)
 	local parent 	= element_nodes[element.pid]
-	ltree:add( node, parent )
+	ltreelib.add( ltree, node, parent )
 	element_nodes[element.id] = node
 end	
 
@@ -539,7 +554,7 @@ end
 ----------------------------------------------------------------------------------
 
 local function ltreeprint() 
-	ltree:print()
+	ltreelib.print(ltree)
 end
 
 ----------------------------------------------------------------------------------
@@ -556,6 +571,7 @@ return {
 	getelement		= getelement,
 	getelementdim 	= getelementdim,
 	updateelement	= updateelement,
+	updatetext		= updatetext,
 	
 	addtextobject 	= addtextobject,
 	addbuttonobject	= addbuttonobject,

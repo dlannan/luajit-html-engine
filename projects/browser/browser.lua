@@ -2,6 +2,8 @@
 package.path    = package.path..";../../?.lua"
 local dirtools  = require("tools.vfs.dirtools").init("luajit%-html%-engine")
 
+require("lua.pretty-print")
+
 --_G.SOKOL_DLL    = "sokol_debug_dll"
 local sapp      = require("sokol_app")
 
@@ -29,8 +31,6 @@ local rapi 		= require("engine.libs.htmlrender-api")
 local utils     = require("utils")
 local cron 		= require("cron")
 local ffi       = require("ffi")
-
-local pprint 	= require("pprint")
 
 local tinsert 	= table.insert
 

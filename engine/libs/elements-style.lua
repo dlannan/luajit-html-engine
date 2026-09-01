@@ -349,11 +349,13 @@ local function styleclose( g, style, xml )
         end
     end
 
+	if(dim) then
 	-- print(element.etype, dim.left, dim.top, dim.width, dim.height)
-	element.pos.left = dim.minX
-	element.pos.top = dim.minY
-	element.width = dim.maxX-dim.minX
-	element.height = dim.maxY - dim.minY
+		element.pos.left = dim.minX
+		element.pos.top = dim.minY
+		element.width = dim.maxX - dim.minX
+		element.height = dim.maxY - dim.minY
+	end
 	layout.updateelement(element.id, element)
 end
 
@@ -444,6 +446,16 @@ end
 
 ----------------------------------------------------------------------------------
 
+local function add_linebox_element(g, element, style)
+    if not is_linebox_open(g) then
+        start_linebox(g, style)
+    end
+    local linebox = g.lineboxes[#g.lineboxes]
+    table.insert(linebox.elements, { node = element, style = style })
+end
+
+----------------------------------------------------------------------------------
+
 local function handle_display(g, style, xml)
     -- 1. Determine raw display value for this tag
     local label = xml.label
@@ -460,7 +472,7 @@ local function handle_display(g, style, xml)
     local parent_category = categorize_display(parent_display)
     local current_category = categorize_display(raw_display)
 
-	-- print(label, raw_display, parent_category, current_category)
+	print(label, raw_display, parent_category, current_category)
 
     -- 4. Handle transitions based on parent / preceding display
     -- (For example: if parent is inline but child is block, you need to flush etc.)
@@ -488,6 +500,8 @@ local function handle_display(g, style, xml)
                 flush_linebox(g, style)
             end
         end
+	else
+		flush_linebox(g, style)
     end
 
 	style.display = raw_display
@@ -544,6 +558,7 @@ return {
 
 	newlinebox				= newlinebox,
 	handle_display			= handle_display,
+	flush_linebox			= flush_linebox,
 }
 
 ----------------------------------------------------------------------------------
