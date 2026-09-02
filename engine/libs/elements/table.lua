@@ -22,7 +22,7 @@ return {
 	opened 		= function( g, style, xml )
 
 		-- Need to add check for css style
-		libstyle.setmargins(style, 0, 0, 0, 0)
+		libstyle.setmargins(style, 0, 6, 0, 6)
 		libstyle.setpadding(style, 8, 0, 8, 0)
 		libstyle.setborders(style, 17, 5, 17, 5)
 		libstyle.checkmargins( g, style )

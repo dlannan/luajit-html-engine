@@ -6,6 +6,7 @@ local layout    = require("engine.libs.htmllayout")
 
 return {
 	opened 		= function( g, style, xml)
+		libstyle.setmargins(style, 0, 6, 0, 6)
         -- TODO: default paragraph styles needed
 		style.textsize 	= libstyle.FONT_SIZES.p
 		-- style.margin.left =  style.margin.left + 1.5 * style.textsize
