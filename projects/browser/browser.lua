@@ -50,15 +50,25 @@ local function idle_sleep_ms(ms)
 end
 
 local browser = {
-    requests     = {},
-    messages     = {},
-    timers       = {},
-    timers_count = 0,
-    history      = {},
-    history_idx  = 0,
-    current_url  = "",
-    show_chrome  = true,
-    chrome_h     = 36,
+    requests       = {},
+    messages       = {},
+    timers         = {},
+    timers_count   = 0,
+    history        = {},
+    history_idx    = 0,
+    current_url    = "",
+    home_url       = "projects/browser/data/html/index.html",
+    show_chrome    = true,
+    chrome_h       = 38,
+    chrome_hover   = nil,
+    chrome_pressed = nil,
+}
+
+local CHROME_BUTTONS = {
+    { id = "back",   x = 10,  y = 6, w = 60, h = 26, label = "< Back" },
+    { id = "fwd",    x = 76,  y = 6, w = 56, h = 26, label = "Fwd >"  },
+    { id = "reload", x = 138, y = 6, w = 62, h = 26, label = "Reload" },
+    { id = "home",   x = 206, y = 6, w = 56, h = 26, label = "Home"   },
 }
 
 function runTimers()
@@ -71,19 +81,23 @@ browser.send_message = function(src, dst, msg)
 end
 
 --------------------------------------------------------------------------------
--- Navigation & Session History (navigate, back, forward, reload)
+-- Navigation & Session History (navigate, back, forward, reload, home)
 --------------------------------------------------------------------------------
-browser.navigate = function(self, url, push_history)
+browser.navigate = function(self, url, push_history, is_resolved)
     if not url or url == "" then return end
-    local resolved = htmlnet.resolve_url(self.current_url, url)
+    local resolved = (is_resolved or push_history == false)
+        and url
+        or htmlnet.resolve_url(self.current_url, url)
     self.current_url = resolved
     if push_history ~= false then
         -- Truncate forward history
         while #self.history > self.history_idx do
             table.remove(self.history)
         end
-        tinsert(self.history, resolved)
-        self.history_idx = #self.history
+        if self.history[self.history_idx] ~= resolved then
+            tinsert(self.history, resolved)
+            self.history_idx = #self.history
+        end
     end
     print("[Browser] Navigating to: " .. resolved)
     htmle.dirty = true
@@ -93,33 +107,85 @@ end
 browser.back = function(self)
     if self.history_idx > 1 then
         self.history_idx = self.history_idx - 1
-        self:navigate(self.history[self.history_idx], false)
+        self:navigate(self.history[self.history_idx], false, true)
     end
 end
 
 browser.forward = function(self)
     if self.history_idx < #self.history then
         self.history_idx = self.history_idx + 1
-        self:navigate(self.history[self.history_idx], false)
+        self:navigate(self.history[self.history_idx], false, true)
     end
 end
 
 browser.reload = function(self)
     if self.current_url ~= "" then
         htmlnet.clear_cache()
-        self:navigate(self.current_url, false)
+        self:navigate(self.current_url, false, true)
+    end
+end
+
+browser.home = function(self)
+    if self.home_url and self.home_url ~= "" then
+        self:navigate(self.home_url, true, true)
     end
 end
 
 --------------------------------------------------------------------------------
--- Minimal Top Browser Chrome (URL bar + title indicator)
+-- Interactive Top Browser Chrome (Back / Forward / Reload / Home + URL Bar)
 --------------------------------------------------------------------------------
+local function is_chrome_btn_enabled(self, id)
+    if id == "back" then return self.history_idx > 1 end
+    if id == "fwd"  then return self.history_idx < #self.history end
+    return true
+end
+
+local function hit_test_chrome(self, x, y)
+    if not self.show_chrome or y > self.chrome_h then return nil end
+    for _, btn in ipairs(CHROME_BUTTONS) do
+        if x >= btn.x and x <= (btn.x + btn.w) and y >= btn.y and y <= (btn.y + btn.h) then
+            return btn.id
+        end
+    end
+    return nil
+end
+
 local function draw_chrome(self, w)
     if not self.show_chrome then return end
+    -- Toolbar backdrop & bottom divider
     rapi.draw_screen_rect_filled(0, 0, w, self.chrome_h, { r = 241, g = 245, b = 249, a = 255 })
     rapi.draw_screen_rect_filled(0, self.chrome_h - 1, w, 1, { r = 203, g = 213, b = 225, a = 255 })
-    local header_txt = string.format("%s  -  %s", htmldom.title or "LuaJIT Browser", self.current_url)
-    rapi.draw_screen_text(14, 11, header_txt, 13, { r = 15, g = 23, b = 42, a = 255 })
+
+    -- Navigation buttons
+    for _, btn in ipairs(CHROME_BUTTONS) do
+        local enabled = is_chrome_btn_enabled(self, btn.id)
+        local hovered = enabled and (self.chrome_hover == btn.id)
+        local pressed = enabled and (self.chrome_pressed == btn.id)
+        local bg
+        if not enabled then
+            bg = { r = 226, g = 232, b = 240, a = 255 }
+        elseif pressed then
+            bg = { r = 191, g = 219, b = 254, a = 255 }
+        elseif hovered then
+            bg = { r = 219, g = 234, b = 254, a = 255 }
+        else
+            bg = { r = 255, g = 255, b = 255, a = 255 }
+        end
+        local fg = enabled and { r = 15, g = 23, b = 42, a = 255 } or { r = 148, g = 163, b = 184, a = 255 }
+        local bdr = hovered and { r = 37, g = 99, b = 235, a = 255 } or { r = 203, g = 213, b = 225, a = 255 }
+
+        rapi.draw_screen_rect_filled(btn.x - 1, btn.y - 1, btn.w + 2, btn.h + 2, bdr)
+        rapi.draw_screen_rect_filled(btn.x, btn.y, btn.w, btn.h, bg)
+        rapi.draw_screen_text(btn.x + 8, btn.y + 6, btn.label, 12, fg)
+    end
+
+    -- URL & Title bar
+    local url_x = 272
+    local url_w = math.max(120, w - url_x - 12)
+    rapi.draw_screen_rect_filled(url_x - 1, 5, url_w + 2, 28, { r = 203, g = 213, b = 225, a = 255 })
+    rapi.draw_screen_rect_filled(url_x, 6, url_w, 26, { r = 255, g = 255, b = 255, a = 255 })
+    local header_txt = string.format("%s  —  %s", htmldom.title or "LuaJIT Browser", self.current_url)
+    rapi.draw_screen_text(url_x + 10, 12, header_txt, 13, { r = 15, g = 23, b = 42, a = 255 })
 end
 
 --------------------------------------------------------------------------------
@@ -131,7 +197,9 @@ browser.init = function(self)
     self.mouse     = { x = 0, y = 0, wheel = 0, buttons = {} }
 
     rapi.setup(self)
-    events.dpi_scale = sapp.sapp_dpi_scale()
+    -- sgp_begin(sapp_widthf(), sapp_heightf()) renders in framebuffer pixels,
+    -- matching Sokol's ev.mouse_x / ev.mouse_y directly (keep dpi_scale = 1.0).
+    events.dpi_scale = 1.0
 
     local w = sapp.sapp_widthf()
     local h = sapp.sapp_heightf()
@@ -177,8 +245,7 @@ browser.init = function(self)
     end
 
     -- Load default compliance showcase page
-    --self:navigate("projects/browser/data/html/sample01.html", true) -- swap path to test sample02-forms.html or tests/*.html
-    self:navigate("projects/browser/data/html/tests/compliance-01-html5-semantic.html", true)
+    self:navigate(self.home_url, true, true) -- index.html test hub (swap path to open any page directly)
 end
 
 browser.final = function(self)
@@ -217,6 +284,52 @@ browser.check_messages = function(self)
 end
 
 browser.on_input = function(self, event)
+    local etype = tonumber(event.type)
+    if etype == tonumber(sg.SAPP_EVENTTYPE_MOUSE_MOVE) then
+        self.mouse.x = event.mouse_x
+        self.mouse.y = event.mouse_y
+        self.chrome_hover = hit_test_chrome(self, event.mouse_x, event.mouse_y)
+    elseif etype == tonumber(sg.SAPP_EVENTTYPE_MOUSE_DOWN) and event.mouse_button == sg.SAPP_MOUSEBUTTON_LEFT then
+        if self.show_chrome and event.mouse_y <= self.chrome_h then
+            local btn_id = hit_test_chrome(self, event.mouse_x, event.mouse_y)
+            if btn_id and is_chrome_btn_enabled(self, btn_id) then
+                self.chrome_pressed = btn_id
+            end
+            return
+        end
+    elseif etype == tonumber(sg.SAPP_EVENTTYPE_MOUSE_UP) and event.mouse_button == sg.SAPP_MOUSEBUTTON_LEFT then
+        if self.chrome_pressed then
+            local pressed_id = self.chrome_pressed
+            self.chrome_pressed = nil
+            local over_id = hit_test_chrome(self, event.mouse_x, event.mouse_y)
+            if over_id == pressed_id and is_chrome_btn_enabled(self, pressed_id) then
+                if pressed_id == "back" then
+                    self:back()
+                elseif pressed_id == "fwd" then
+                    self:forward()
+                elseif pressed_id == "reload" then
+                    self:reload()
+                elseif pressed_id == "home" then
+                    self:home()
+                end
+            end
+            return
+        end
+    elseif etype == tonumber(sg.SAPP_EVENTTYPE_KEY_DOWN) then
+        local kc = tonumber(event.key_code) or 0
+        local mods = tonumber(event.modifiers) or 0
+        local has_alt = (0 ~= bit.band(mods, sg.SAPP_MODIFIER_ALT))
+        if has_alt and kc == 263 then -- Alt + Left
+            self:back()
+            return
+        elseif has_alt and kc == 262 then -- Alt + Right
+            self:forward()
+            return
+        elseif kc == 294 then -- F5
+            self:reload()
+            return
+        end
+    end
     events.add_event(event)
 end
 
@@ -295,7 +408,7 @@ app_desc[0].cleanup_cb        = cleanup
 app_desc[0].event_cb          = input
 app_desc[0].width             = 1440
 app_desc[0].height            = 900
-app_desc[0].window_title      = "LuaJIT HTML Engine"
+app_desc[0].window_title      = "LuaJIT HTML Engine — Expanded Browser"
 app_desc[0].fullscreen        = false
 app_desc[0].icon.sokol_default = true
 app_desc[0].logger.func       = slib.slog_func

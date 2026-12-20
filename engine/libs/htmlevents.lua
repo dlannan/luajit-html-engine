@@ -1,56 +1,57 @@
 --------------------------------------------------------------------------------
--- W3C DOM Level 3 Event System & Interactive State Manager for luajit-html-engine
--- Implements:
---   * Capturing -> At-Target -> Bubbling event dispatch
+-- W3C DOM Level 3 Event System & Interactive State Manager
+-- Supports:
+--   * Capturing -> At-Target -> Bubbling propagation phases
 --   * stopPropagation(), stopImmediatePropagation(), preventDefault()
---   * Interactive pseudo-class state (:hover chain, :active, :focus)
---   * jQuery-style Lua query(selector):on(type, fn) API
---   * Duktape JS event callback bridge
+--   * :hover, :focus, :active pseudo-class state tracking
+--   * Built-in default actions: <a href> navigation, <label> activation,
+--     checkbox toggle, radio group exclusivity, form reset/submit, <details>
+--   * Selector-based event binding helpers & Duktape JS bridge hook
 --------------------------------------------------------------------------------
-local cssselector = require("engine.libs.styles.cssselector")
 local tinsert     = table.insert
 local tremove     = table.remove
+local cssselector = require("engine.libs.styles.cssselector")
 
 local events = {
-    listeners     = {},   -- [node] = { [event_type] = { { fn, capture }, ... } }
-    hover_set     = {},   -- set of currently hovered DOM nodes
-    active_node   = nil,
-    focus_node    = nil,
-    dom_root      = nil,
-    js_dispatcher = nil,  -- optional callback(node_id, event_obj) into Duktape
-    on_navigate   = nil,  -- optional callback(href) when <a> is clicked
-    on_submit     = nil,  -- optional callback(form_node)
-    on_state_dirty = nil, -- optional callback() when :hover/:focus/:active changes
+    listeners       = {}, -- [node] = { [type] = { { fn, capture }, ... } }
+    hover_set       = {}, -- [node] = true
+    active_node     = nil,
+    focus_node      = nil,
+    dom_root        = nil,
+    on_navigate     = nil, -- callback(href)
+    on_submit       = nil, -- callback(form_node)
+    on_state_dirty  = nil, -- callback() when :hover/:focus/:active changes
+    on_control_sync = nil, -- callback(node) to sync layout render object after state change
+    js_dispatcher   = nil, -- callback(node_id, ev) to forward into Duktape
 }
 
 --------------------------------------------------------------------------------
--- Create a W3C-like Event object
+-- Event Object Constructor (DOM Level 3 compatible)
 --------------------------------------------------------------------------------
 function events.create_event(etype, init)
     init = init or {}
     local ev = {
-        type                  = etype,
-        bubbles               = (init.bubbles ~= nil) and init.bubbles or true,
-        cancelable            = (init.cancelable ~= nil) and init.cancelable or true,
-        target                = init.target,
-        currentTarget         = nil,
-        eventPhase            = 0, -- 1=CAPTURING, 2=AT_TARGET, 3=BUBBLING
-        defaultPrevented      = false,
-        propagationStopped    = false,
-        immediateStopped      = false,
-        clientX               = init.clientX or 0,
-        clientY               = init.clientY or 0,
-        button                = init.button or 0,
-        key                   = init.key or "",
-        keyCode               = init.keyCode or 0,
-        charCode              = init.charCode or 0,
-        deltaX                = init.deltaX or 0,
-        deltaY                = init.deltaY or 0,
-        detail                = init.detail,
+        type             = tostring(etype or ""),
+        target           = nil,
+        currentTarget    = nil,
+        eventPhase       = 0, -- 1=CAPTURING, 2=AT_TARGET, 3=BUBBLING
+        bubbles          = (init.bubbles ~= false),
+        cancelable       = (init.cancelable ~= false),
+        defaultPrevented = false,
+        propagationStopped          = false,
+        immediateStopped            = false,
+        clientX          = init.clientX or 0,
+        clientY          = init.clientY or 0,
+        button           = init.button or 0,
+        key              = init.key or "",
+        keyCode          = init.keyCode or 0,
+        charCode         = init.charCode or 0,
+        ctrlKey          = init.ctrlKey or false,
+        shiftKey         = init.shiftKey or false,
+        altKey           = init.altKey or false,
+        detail           = init.detail or 0,
+        timeStamp        = os.clock() * 1000,
     }
-    function ev:preventDefault()
-        if self.cancelable then self.defaultPrevented = true end
-    end
     function ev:stopPropagation()
         self.propagationStopped = true
     end
@@ -58,11 +59,27 @@ function events.create_event(etype, init)
         self.propagationStopped = true
         self.immediateStopped = true
     end
+    function ev:preventDefault()
+        if self.cancelable then
+            self.defaultPrevented = true
+        end
+    end
     return ev
 end
 
 --------------------------------------------------------------------------------
--- Attach / Remove event listeners on a DOM node
+-- Pseudo-class State Snapshot (passed into cssselector.matches)
+--------------------------------------------------------------------------------
+function events.get_state()
+    return {
+        hover_set   = events.hover_set,
+        active_node = events.active_node,
+        focus_node  = events.focus_node,
+    }
+end
+
+--------------------------------------------------------------------------------
+-- Listener Management
 --------------------------------------------------------------------------------
 function events.add_listener(node, etype, fn, capture)
     if not node or not etype or type(fn) ~= "function" then return end
@@ -72,8 +89,9 @@ function events.add_listener(node, etype, fn, capture)
 end
 
 function events.remove_listener(node, etype, fn, capture)
-    if not (node and events.listeners[node] and events.listeners[node][etype]) then return end
-    local list = events.listeners[node][etype]
+    local by_node = events.listeners[node]
+    if not by_node or not by_node[etype] then return end
+    local list = by_node[etype]
     for i = #list, 1, -1 do
         if list[i].fn == fn and list[i].capture == (capture == true) then
             tremove(list, i)
@@ -86,6 +104,93 @@ function events.clear_all()
     events.hover_set   = {}
     events.active_node = nil
     events.focus_node  = nil
+end
+
+--------------------------------------------------------------------------------
+-- DOM Tree Search Helpers (for radio groups, <label for>, and <form> reset)
+--------------------------------------------------------------------------------
+local function walk_tree(node, fn)
+    if type(node) ~= "table" then return end
+    fn(node)
+    for i = 1, #node do
+        if type(node[i]) == "table" then
+            walk_tree(node[i], fn)
+        end
+    end
+end
+
+local function find_node_by_id(root, target_id)
+    if not root or not target_id or target_id == "" then return nil end
+    local found = nil
+    walk_tree(root, function(n)
+        if not found and n.xarg and n.xarg.id == target_id then
+            found = n
+        end
+    end)
+    return found
+end
+
+local function find_first_control(root)
+    local found = nil
+    walk_tree(root, function(n)
+        if not found and n ~= root and n.label then
+            local l = n.label:lower()
+            if l == "input" or l == "select" or l == "textarea" or l == "button" then
+                found = n
+            end
+        end
+    end)
+    return found
+end
+
+local function is_disabled(node)
+    return node and node.xarg and node.xarg.disabled ~= nil
+end
+
+local function sync_node(node)
+    if events.on_control_sync then events.on_control_sync(node) end
+end
+
+local function reset_form(form_node)
+    if not form_node then return end
+    walk_tree(form_node, function(n)
+        if not n.label then return end
+        local lbl = n.label:lower()
+        if lbl == "input" and n.xarg then
+            local itype = (n.xarg.type or "text"):lower()
+            if itype == "checkbox" or itype == "radio" then
+                if n._default_checked then
+                    n.xarg.checked = "checked"
+                else
+                    n.xarg.checked = nil
+                end
+                sync_node(n)
+            elseif itype ~= "submit" and itype ~= "reset" and itype ~= "button" then
+                n.xarg.value = n._default_value or ""
+                sync_node(n)
+            end
+        elseif lbl == "textarea" and n.xarg then
+            n.xarg.value = n._default_value or ""
+            sync_node(n)
+        elseif lbl == "select" and n.xarg then
+            local def_idx = n._default_selected_index or 1
+            n._selected_index = def_idx
+            if n._options then
+                for idx, opt in ipairs(n._options) do
+                    opt.selected = (idx == def_idx)
+                    if opt.node and opt.node.xarg then
+                        opt.node.xarg.selected = opt.selected and "selected" or nil
+                    end
+                end
+                if n._options[def_idx] then
+                    n.xarg.value = n._options[def_idx].value
+                end
+            end
+            sync_node(n)
+        end
+    end)
+    events.dispatch(form_node, events.create_event("reset", { bubbles = true }))
+    if events.on_state_dirty then events.on_state_dirty() end
 end
 
 --------------------------------------------------------------------------------
@@ -113,7 +218,6 @@ local function invoke_node_listeners(node, ev, capture_phase)
             end
         end
     end
-    -- Bridge to Duktape JS listeners on matching node ID
     if not ev.immediateStopped and events.js_dispatcher and node.id then
         events.js_dispatcher(node.id, ev, capture_phase)
     end
@@ -128,7 +232,7 @@ function events.dispatch(target, ev)
     local path = build_path(target)
     local n = #path
 
-    -- Phase 1: CAPTURING_PHASE (root -> parent of target)
+    -- Phase 1: CAPTURING_PHASE
     ev.eventPhase = 1
     for i = 1, n - 1 do
         if ev.propagationStopped then break end
@@ -143,7 +247,7 @@ function events.dispatch(target, ev)
         invoke_node_listeners(target, ev, false)
     end
 
-    -- Phase 3: BUBBLING_PHASE (parent of target -> root)
+    -- Phase 3: BUBBLING_PHASE
     if ev.bubbles and not ev.propagationStopped then
         ev.eventPhase = 3
         for i = n - 1, 1, -1 do
@@ -156,24 +260,107 @@ function events.dispatch(target, ev)
     -- Default browser actions (if not preventDefault())
     if not ev.defaultPrevented then
         if ev.type == "click" then
-            -- Walk up to find <a> href or <input type="checkbox/radio">
             local cur = target
             while cur do
                 local lbl = cur.label and cur.label:lower() or ""
                 if lbl == "a" and cur.xarg and cur.xarg.href and events.on_navigate then
                     events.on_navigate(cur.xarg.href)
                     break
-                elseif lbl == "input" and cur.xarg then
+                elseif lbl == "label" then
+                    local ctrl = nil
+                    if cur.xarg and cur.xarg["for"] and events.dom_root then
+                        ctrl = find_node_by_id(events.dom_root, cur.xarg["for"])
+                    else
+                        ctrl = find_first_control(cur)
+                    end
+                    if ctrl and ctrl ~= target and not is_disabled(ctrl) then
+                        events.set_focus(ctrl)
+                        local clbl = ctrl.label and ctrl.label:lower() or ""
+                        local ctype = (ctrl.xarg and ctrl.xarg.type or "text"):lower()
+                        if clbl == "input" and (ctype == "checkbox" or ctype == "radio") then
+                            events.dispatch(ctrl, events.create_event("click", { bubbles = true }))
+                        end
+                    end
+                    break
+                elseif lbl == "summary" then
+                    local p = cur.parent
+                    while p and (not p.label or p.label:lower() ~= "details") do p = p.parent end
+                    if p then
+                        p.xarg = p.xarg or {}
+                        if p.xarg.open ~= nil then p.xarg.open = nil else p.xarg.open = "open" end
+                        events.dispatch(p, events.create_event("toggle", { bubbles = false }))
+                        if events.on_state_dirty then events.on_state_dirty() end
+                    end
+                    break
+                elseif lbl == "button" and not is_disabled(cur) then
+                    local btype = (cur.xarg and cur.xarg.type or "submit"):lower()
+                    if btype == "reset" then
+                        local p = cur.parent
+                        while p and (not p.label or p.label:lower() ~= "form") do p = p.parent end
+                        reset_form(p or events.dom_root)
+                        break
+                    elseif btype == "submit" then
+                        local p = cur.parent
+                        while p and (not p.label or p.label:lower() ~= "form") do p = p.parent end
+                        if p then
+                            local sev = events.create_event("submit", { bubbles = true })
+                            if events.dispatch(p, sev) and events.on_submit then
+                                events.on_submit(p)
+                            end
+                        end
+                        break
+                    end
+                elseif lbl == "input" and cur.xarg and not is_disabled(cur) then
                     local itype = (cur.xarg.type or "text"):lower()
                     if itype == "checkbox" then
                         if cur.xarg.checked ~= nil then cur.xarg.checked = nil else cur.xarg.checked = "checked" end
+                        sync_node(cur)
                         if events.on_state_dirty then events.on_state_dirty() end
+                        events.dispatch(cur, events.create_event("input",  { bubbles = true }))
                         events.dispatch(cur, events.create_event("change", { bubbles = true }))
                         break
-                    elseif itype == "submit" and events.on_submit then
+                    elseif itype == "radio" then
+                        local group_name = cur.xarg.name
+                        local scope = cur.parent
+                        while scope and (not scope.label or scope.label:lower() ~= "form") do
+                            scope = scope.parent
+                        end
+                        scope = scope or events.dom_root
+                        if group_name and #group_name > 0 and scope then
+                            walk_tree(scope, function(other)
+                                if other ~= cur and other.label and other.label:lower() == "input" and other.xarg then
+                                    if (other.xarg.type or ""):lower() == "radio" and other.xarg.name == group_name then
+                                        if other.xarg.checked ~= nil then
+                                            other.xarg.checked = nil
+                                            sync_node(other)
+                                        end
+                                    end
+                                end
+                            end)
+                        end
+                        local was_checked = (cur.xarg.checked ~= nil)
+                        cur.xarg.checked = "checked"
+                        sync_node(cur)
+                        if events.on_state_dirty then events.on_state_dirty() end
+                        if not was_checked then
+                            events.dispatch(cur, events.create_event("input",  { bubbles = true }))
+                            events.dispatch(cur, events.create_event("change", { bubbles = true }))
+                        end
+                        break
+                    elseif itype == "reset" then
                         local p = cur.parent
-                        while p and p.label ~= "form" do p = p.parent end
-                        if p then events.on_submit(p) end
+                        while p and (not p.label or p.label:lower() ~= "form") do p = p.parent end
+                        reset_form(p or events.dom_root)
+                        break
+                    elseif itype == "submit" then
+                        local p = cur.parent
+                        while p and (not p.label or p.label:lower() ~= "form") do p = p.parent end
+                        if p then
+                            local sev = events.create_event("submit", { bubbles = true })
+                            if events.dispatch(p, sev) and events.on_submit then
+                                events.on_submit(p)
+                            end
+                        end
                         break
                     end
                 end
@@ -235,30 +422,24 @@ function events.handle_mousedown(target_node, x, y, button)
     if target_node then
         events.set_focus(target_node)
         events.dispatch(target_node, events.create_event("mousedown", { bubbles = true, clientX = x, clientY = y, button = button }))
+    else
+        events.set_focus(nil)
     end
 end
 
 function events.handle_mouseup(target_node, x, y, button)
-    local was_active = events.active_node
+    local down_node = events.active_node
     events.active_node = nil
     if target_node then
         events.dispatch(target_node, events.create_event("mouseup", { bubbles = true, clientX = x, clientY = y, button = button }))
-        if was_active == target_node then
+        if down_node == target_node then
             events.dispatch(target_node, events.create_event("click", { bubbles = true, clientX = x, clientY = y, button = button }))
         end
     end
 end
 
-function events.get_state()
-    return {
-        hover_set   = events.hover_set,
-        focus_node  = events.focus_node,
-        active_node = events.active_node,
-    }
-end
-
 --------------------------------------------------------------------------------
--- jQuery-style Lua query(selector):on(event, fn) API
+-- CSS Selector Query + Event Binding Helper: events.query("button.primary"):on("click", fn)
 --------------------------------------------------------------------------------
 local function collect_matches(node, selector, out)
     if type(node) ~= "table" then return end

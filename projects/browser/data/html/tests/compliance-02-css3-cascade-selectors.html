@@ -49,9 +49,13 @@
     @media (min-width: 800px) {
       .responsive-banner { background-color: #dbeafe; padding: 12px; border-radius: 6px; }
     }
+    .suite-nav { background-color: #1e293b; color: #e2e8f0; padding: 8px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 13px; }
+    .suite-nav a { color: #93c5fd; margin-right: 10px; }
+    .suite-nav .current { color: #ffffff; font-weight: bold; margin-right: 10px; }
   </style>
 </head>
 <body>
+  <nav class="suite-nav"><a id="nav-index" href="../index.html">Index</a> | <a id="nav-prev" href="compliance-01-html5-semantic.html">&larr; Prev</a> | <a href="compliance-01-html5-semantic.html">01 HTML5</a> | <span class="current">[02 CSS3]</span> | <a href="compliance-03-flexbox-layout.html">03 Flexbox</a> | <a href="compliance-04-grid-layout.html">04 Grid</a> | <a href="compliance-05-dom-events-js.html">05 DOM/JS</a> | <a href="compliance-06-interactive-controls.html">06 Controls</a> | <a id="nav-next" href="compliance-03-flexbox-layout.html">Next &rarr;</a></nav>
   <div class="card">
     <h2>CSS3 Specificity, Variables &amp; Combinators</h2>
     <p>Matched via adjacent sibling selector (h2 + p).</p>

@@ -1,7 +1,9 @@
 --------------------------------------------------------------------------------
 -- Fixed & Expanded Sokol App Event Router for luajit-html-engine
 -- Fixes:
---   * Consistent DPI coordinate scaling on MOUSE_DOWN / MOUSE_UP / MOUSE_MOVE
+--   * Normalized numeric event IDs across handlers/responders (cdata-safe)
+--   * Consistent framebuffer-pixel mouse coordinates (dpi_scale defaults to 1.0
+--     to match sgp_begin(sapp_widthf(), sapp_heightf()))
 --   * SAPP_EVENTTYPE_KEY_UP bug (previously emitted SAPP_EVENTTYPE_KEY_DOWN!)
 --   * Captures keyboard modifier bitmask on key & mouse events
 --------------------------------------------------------------------------------
@@ -26,17 +28,17 @@ end
 
 local function key_event(eid, key, down, char, modifiers)
     return {
-        evtid     = eid,
-        key       = key,
+        evtid     = tonumber(eid),
+        key       = tonumber(key) or key,
         down      = down,
         char      = char,
-        modifiers = modifiers or 0,
+        modifiers = tonumber(modifiers) or 0,
     }
 end
 
 local function mouse_event(eid)
     return {
-        evtid    = eid,
+        evtid    = tonumber(eid),
         pos      = { x = 0, y = 0 },
         scroll   = { x = 0, y = 0 },
         buttons  = {
@@ -56,7 +58,7 @@ local function scale_coord(v)
 end
 
 local event_handlers = {
-    [sg.SAPP_EVENTTYPE_MOUSE_DOWN] = function(ev)
+    [tonumber(sg.SAPP_EVENTTYPE_MOUSE_DOWN)] = function(ev)
         local me = mouse_event(sg.SAPP_EVENTTYPE_MOUSE_DOWN)
         me.pos.x = scale_coord(ev.mouse_x)
         me.pos.y = scale_coord(ev.mouse_y)
@@ -69,7 +71,7 @@ local event_handlers = {
         end
         tinsert(allevents.queue, me)
     end,
-    [sg.SAPP_EVENTTYPE_MOUSE_UP] = function(ev)
+    [tonumber(sg.SAPP_EVENTTYPE_MOUSE_UP)] = function(ev)
         local me = mouse_event(sg.SAPP_EVENTTYPE_MOUSE_UP)
         me.pos.x = scale_coord(ev.mouse_x)
         me.pos.y = scale_coord(ev.mouse_y)
@@ -82,68 +84,61 @@ local event_handlers = {
         end
         tinsert(allevents.queue, me)
     end,
-    [sg.SAPP_EVENTTYPE_MOUSE_MOVE] = function(ev)
+    [tonumber(sg.SAPP_EVENTTYPE_MOUSE_MOVE)] = function(ev)
         local me = mouse_event(sg.SAPP_EVENTTYPE_MOUSE_MOVE)
         me.pos.x = scale_coord(ev.mouse_x)
         me.pos.y = scale_coord(ev.mouse_y)
         me.moved = 1
         tinsert(allevents.queue, me)
     end,
-    [sg.SAPP_EVENTTYPE_MOUSE_ENTER] = function(ev)
+    [tonumber(sg.SAPP_EVENTTYPE_MOUSE_ENTER)] = function(ev)
         tinsert(allevents.queue, mouse_event(sg.SAPP_EVENTTYPE_MOUSE_ENTER))
     end,
-    [sg.SAPP_EVENTTYPE_MOUSE_SCROLL] = function(ev)
+    [tonumber(sg.SAPP_EVENTTYPE_MOUSE_SCROLL)] = function(ev)
         local me = mouse_event(sg.SAPP_EVENTTYPE_MOUSE_SCROLL)
         me.scroll.x = ev.scroll_x
         me.scroll.y = ev.scroll_y
         me.scrolled = 1
         tinsert(allevents.queue, me)
     end,
-    [sg.SAPP_EVENTTYPE_TOUCHES_BEGAN] = function(ev)
-        local me = mouse_event(sg.SAPP_EVENTTYPE_TOUCHES_BEGAN)
+    [tonumber(sg.SAPP_EVENTTYPE_TOUCHES_BEGAN)] = function(ev)
+        local me = mouse_event(sg.SAPP_EVENTTYPE_MOUSE_DOWN)
         me.buttons[0].pressed = 1
         me.pos.x = scale_coord(ev.mouse_x)
         me.pos.y = scale_coord(ev.mouse_y)
-        me.moved = 1
         tinsert(allevents.queue, me)
     end,
-    [sg.SAPP_EVENTTYPE_TOUCHES_MOVED] = function(ev)
-        local me = mouse_event(sg.SAPP_EVENTTYPE_TOUCHES_MOVED)
+    [tonumber(sg.SAPP_EVENTTYPE_TOUCHES_MOVED)] = function(ev)
+        local me = mouse_event(sg.SAPP_EVENTTYPE_MOUSE_MOVE)
+        me.moved = 1
         me.pos.x = scale_coord(ev.mouse_x)
         me.pos.y = scale_coord(ev.mouse_y)
-        me.moved = 1
         tinsert(allevents.queue, me)
     end,
-    [sg.SAPP_EVENTTYPE_TOUCHES_ENDED] = function(ev)
-        local me = mouse_event(sg.SAPP_EVENTTYPE_TOUCHES_ENDED)
+    [tonumber(sg.SAPP_EVENTTYPE_TOUCHES_ENDED)] = function(ev)
+        local me = mouse_event(sg.SAPP_EVENTTYPE_MOUSE_UP)
         me.buttons[0].released = 1
         me.pos.x = scale_coord(ev.mouse_x)
         me.pos.y = scale_coord(ev.mouse_y)
-        me.moved = 1
         tinsert(allevents.queue, me)
     end,
-    [sg.SAPP_EVENTTYPE_TOUCHES_CANCELLED] = function(ev)
-        tinsert(allevents.queue, mouse_event(sg.SAPP_EVENTTYPE_TOUCHES_CANCELLED))
-    end,
-    [sg.SAPP_EVENTTYPE_KEY_DOWN] = function(ev)
-        if _snk_is_ctrl(ev.modifiers) and ev.key_code == sg.SAPP_KEYCODE_V then return end
+    [tonumber(sg.SAPP_EVENTTYPE_KEY_DOWN)] = function(ev)
         tinsert(allevents.queue, key_event(sg.SAPP_EVENTTYPE_KEY_DOWN, ev.key_code, 1, nil, ev.modifiers))
     end,
-    [sg.SAPP_EVENTTYPE_KEY_UP] = function(ev)
-        if _snk_is_ctrl(ev.modifiers) and ev.key_code == sg.SAPP_KEYCODE_V then return end
+    [tonumber(sg.SAPP_EVENTTYPE_KEY_UP)] = function(ev)
         tinsert(allevents.queue, key_event(sg.SAPP_EVENTTYPE_KEY_UP, ev.key_code, 0, nil, ev.modifiers))
     end,
-    [sg.SAPP_EVENTTYPE_CHAR] = function(ev)
+    [tonumber(sg.SAPP_EVENTTYPE_CHAR)] = function(ev)
         if ev.char_code >= 32 and ev.char_code ~= 127 and (0 == bit.band(ev.modifiers, CHAR_KEY_TEST)) then
             tinsert(allevents.queue, key_event(sg.SAPP_EVENTTYPE_CHAR, ev.char_code, 1, 1, ev.modifiers))
         end
     end,
-    [sg.SAPP_EVENTTYPE_CLIPBOARD_PASTED] = function(ev)
+    [tonumber(sg.SAPP_EVENTTYPE_CLIPBOARD_PASTED)] = function(ev)
         tinsert(allevents.queue, key_event(sg.SAPP_EVENTTYPE_CLIPBOARD_PASTED, nil, 0, nil, ev.modifiers))
     end,
 }
 
-event_handlers[sg.SAPP_EVENTTYPE_MOUSE_LEAVE] = event_handlers[sg.SAPP_EVENTTYPE_MOUSE_ENTER]
+event_handlers[tonumber(sg.SAPP_EVENTTYPE_MOUSE_LEAVE)] = event_handlers[tonumber(sg.SAPP_EVENTTYPE_MOUSE_ENTER)]
 allevents.handlers = event_handlers
 
 allevents.add_event = function(event)
@@ -164,7 +159,7 @@ end
 allevents.process = function(timeout, limit)
     local responders = allevents.responders
     for _, v in ipairs(allevents.queue) do
-        local resp = responders[v.evtid]
+        local resp = responders[tonumber(v.evtid)]
         if resp then
             for _, respfunc in ipairs(resp) do
                 if respfunc then respfunc(v) end
@@ -175,9 +170,10 @@ allevents.process = function(timeout, limit)
 end
 
 allevents.add_responder = function(eid, respond_func)
-    local resp = allevents.responders[eid] or {}
+    local key = tonumber(eid)
+    local resp = allevents.responders[key] or {}
     tinsert(resp, respond_func)
-    allevents.responders[eid] = resp
+    allevents.responders[key] = resp
 end
 
 allevents.clear_responders = function()

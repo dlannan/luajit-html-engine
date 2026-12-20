@@ -187,7 +187,6 @@ local function shuffle(node, oldAABB, newAABB)
 
     local function translate(child)
 
-        pprint("in child...", child.id, child.aabb, child.object.attr.text)
         child.aabb.minX = child.aabb.minX + dx
         child.aabb.maxX = child.aabb.maxX + dx
         child.aabb.minY = child.aabb.minY + dy

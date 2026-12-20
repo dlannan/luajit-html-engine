@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Compliance 06 — Interactive Mouse, Sliders &amp; Form Controls</title>
+  <style>
+    body { background-color: #f8fafc; color: #0f172a; font-size: 14px; padding: 20px; }
+    header { background-color: #0f172a; color: #ffffff; padding: 14px 18px; border-radius: 6px; margin-bottom: 16px; }
+    .panel { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 14px 18px; margin-bottom: 14px; }
+    .row { margin-bottom: 10px; }
+    .hint { color: #64748b; font-size: 12px; }
+    .btn-primary { background-color: #2563eb; color: #ffffff; border-radius: 4px; }
+    .suite-nav { background-color: #1e293b; color: #e2e8f0; padding: 8px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 13px; }
+    .suite-nav a { color: #93c5fd; margin-right: 10px; }
+    .suite-nav .current { color: #ffffff; font-weight: bold; margin-right: 10px; }
+  </style>
+</head>
+<body>
+  <nav class="suite-nav"><a id="nav-index" href="../index.html">Index</a> | <a id="nav-prev" href="compliance-05-dom-events-js.html">&larr; Prev</a> | <a href="compliance-01-html5-semantic.html">01 HTML5</a> | <a href="compliance-02-css3-cascade-selectors.html">02 CSS3</a> | <a href="compliance-03-flexbox-layout.html">03 Flexbox</a> | <a href="compliance-04-grid-layout.html">04 Grid</a> | <a href="compliance-05-dom-events-js.html">05 DOM/JS</a> | <span class="current">[06 Controls]</span></nav>
+  <header>
+    <h1>Compliance 06 — Interactive Sliders, Mouse &amp; Form Controls</h1>
+  </header>
+
+  <form id="demo-form">
+    <div class="panel">
+      <h2>1. Range Sliders (Click Track, Drag Thumb, Arrow Keys)</h2>
+      <div class="row">
+        <label for="slider-vol">Volume (0–100, step 1):</label>
+        <input type="range" id="slider-vol" name="volume" min="0" max="100" step="1" value="40">
+      </div>
+      <div class="row">
+        <label for="slider-zoom">Zoom (50–200, step 25):</label>
+        <input type="range" id="slider-zoom" name="zoom" min="50" max="200" step="25" value="125">
+      </div>
+      <div class="row">
+        <label for="slider-opacity">Opacity (0–1, step 0.1):</label>
+        <input type="range" id="slider-opacity" name="opacity" min="0" max="1" step="0.1" value="0.5">
+      </div>
+      <div class="row">
+        <label for="slider-locked">Disabled Slider:</label>
+        <input type="range" id="slider-locked" min="0" max="100" value="30" disabled>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>2. Checkboxes, Linked Labels &amp; Radio Groups</h2>
+      <div class="row">
+        <input type="checkbox" id="cb-clip" checked>
+        <label for="cb-clip">Enable Scissor Clipping (click checkbox or label)</label>
+      </div>
+      <div class="row">
+        <input type="checkbox" id="cb-vsync">
+        <label for="cb-vsync">VSync Frame Pacing</label>
+      </div>
+      <div class="row">
+        <input type="checkbox" id="cb-disabled" checked disabled>
+        <label for="cb-disabled">Locked Option (disabled)</label>
+      </div>
+      <div class="row">
+        <input type="radio" id="rad-sokol" name="backend" value="sokol" checked> Sokol GP
+        <input type="radio" id="rad-gl" name="backend" value="opengl"> OpenGL
+        <input type="radio" id="rad-vk" name="backend" value="vulkan"> Vulkan
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>3. Select Dropdown &amp; Text / Password / Textarea Inputs</h2>
+      <div class="row">
+        <label for="sel-engine">Layout Mode:</label>
+        <select id="sel-engine" name="layout_mode">
+          <option value="flow">Normal Flow</option>
+          <option value="flex" selected>CSS Flexbox Level 1</option>
+          <option value="grid">CSS Grid Level 1</option>
+          <option value="table">CSS Table Layout</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="txt-user">Username (max 16):</label>
+        <input type="text" id="txt-user" maxlength="16" placeholder="Type here..." value="lua">
+      </div>
+      <div class="row">
+        <label for="txt-pass">Password (masked):</label>
+        <input type="password" id="txt-pass" value="pass">
+      </div>
+      <div class="row">
+        <label for="txt-notes">Notes:</label><br>
+        <textarea id="txt-notes" rows="3" cols="42" placeholder="Multi-line notes...">Initial note</textarea>
+      </div>
+      <div class="row">
+        <input type="submit" id="btn-submit" value="Submit Form">
+        <input type="reset" id="btn-reset" value="Reset Defaults">
+      </div>
+    </div>
+  </form>
+
+  <details id="det-info">
+    <summary id="sum-info">Click to toggle technical details</summary>
+    <p class="hint">Verified with headless pointer capture, hit-testing, and keyboard event tests.</p>
+  </details>
+</body>
+</html>

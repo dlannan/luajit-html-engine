@@ -7,9 +7,13 @@
     body { background: #ffffff; color: #0f172a; padding: 20px; font-size: 14px; }
     .box { padding: 12px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 12px; }
     .active { background-color: #dbeafe; border-color: #2563eb; }
+    .suite-nav { background-color: #1e293b; color: #e2e8f0; padding: 8px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 13px; }
+    .suite-nav a { color: #93c5fd; margin-right: 10px; }
+    .suite-nav .current { color: #ffffff; font-weight: bold; margin-right: 10px; }
   </style>
 </head>
 <body>
+  <nav class="suite-nav"><a id="nav-index" href="../index.html">Index</a> | <a id="nav-prev" href="compliance-04-grid-layout.html">&larr; Prev</a> | <a href="compliance-01-html5-semantic.html">01 HTML5</a> | <a href="compliance-02-css3-cascade-selectors.html">02 CSS3</a> | <a href="compliance-03-flexbox-layout.html">03 Flexbox</a> | <a href="compliance-04-grid-layout.html">04 Grid</a> | <span class="current">[05 DOM/JS]</span> | <a href="compliance-06-interactive-controls.html">06 Controls</a> | <a id="nav-next" href="compliance-06-interactive-controls.html">Next &rarr;</a></nav>
   <h1 id="title">Duktape Web API &amp; DOM Bridge</h1>
   <div id="status" class="box">Initializing script checks...</div>
   <canvas id="demo-canvas" width="320" height="120" style="border: 1px solid #94a3b8;"></canvas>

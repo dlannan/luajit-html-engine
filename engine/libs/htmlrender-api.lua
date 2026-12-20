@@ -116,7 +116,6 @@ local function colorBorderedRect(x, y, w, h, color, cr)
         local idx = 0
         local sx, sy = 0, 0
         points_buffer[idx] = { x = sx, y = sy }
-        local start = points_buffer[idx]
         local n90 = math.pi * 0.5
         local step = n90 * div
         local crclist = {
@@ -141,7 +140,7 @@ local function colorBorderedRect(x, y, w, h, color, cr)
                 end
             end
         end
-        points_buffer[idx] = start
+        points_buffer[idx] = points_buffer[0]
         pbuffer[pbuffid] = points_buffer
     end
     sgp.sgp_draw_filled_triangles_strip(points_buffer, 28 * 3 + 1)
@@ -479,17 +478,29 @@ render_api.button = function(text, w, h, color, cnr)
     end
 end
 
-render_api.input_text = function(text, w, h, color, cnr, placeholder)
+render_api.input_text = function(text, w, h, color, cnr, placeholder, focused)
     local x = render_api.left + render_api.window.x - render_api.scroll_x
     local y = render_api.top  + render_api.window.y - render_api.scroll_y
-    colorBorderedRect(x, y, tonumber(w) or 120, tonumber(h) or 24, { r = 255, g = 255, b = 255, a = 255 }, cnr or 3)
-    local r, g, b, a = normalize_color_01(color or { r = 148, g = 163, b = 184, a = 255 })
+    local bw = tonumber(w) or 120
+    local bh = tonumber(h) or 24
+    colorBorderedRect(x, y, bw, bh, { r = 255, g = 255, b = 255, a = 255 }, cnr or 3)
+    local border_col = focused and { r = 37, g = 99, b = 235, a = 255 } or (color or { r = 148, g = 163, b = 184, a = 255 })
+    local r, g, b, a = normalize_color_01(border_col)
     sgp.sgp_set_color(r, g, b, a)
-    drawRect(x, y, tonumber(w) or 120, tonumber(h) or 24)
-    local shown = (text and #text > 0) and text or (placeholder or "")
+    drawRect(x, y, bw, bh)
+    if focused then
+        drawRect(x - 1, y - 1, bw + 2, bh + 2)
+    end
+    local has_val = (text and #text > 0)
+    local shown = has_val and text or (placeholder or "")
+    if focused and has_val then
+        shown = shown .. "|"
+    elseif focused and not has_val then
+        shown = "|"
+    end
     if #shown > 0 then
         render_api.set_text_align("left")
-        if text and #text > 0 then
+        if has_val or focused then
             render_api.set_text_color({ r = 15, g = 23, b = 42, a = 255 })
         else
             render_api.set_text_color({ r = 148, g = 163, b = 184, a = 255 })
@@ -498,12 +509,16 @@ render_api.input_text = function(text, w, h, color, cnr, placeholder)
     end
 end
 
-render_api.draw_checkbox = function(x, y, w, h, checked, is_radio)
+render_api.draw_checkbox = function(x, y, w, h, checked, is_radio, hovered, focused)
     local sx = x + render_api.window.x - render_api.scroll_x
     local sy = y + render_api.window.y - render_api.scroll_y
     local cr = is_radio and (math.min(w, h) * 0.5) or 3
     colorBorderedRect(sx, sy, w, h, { r = 255, g = 255, b = 255, a = 255 }, cr)
-    sgp.sgp_set_color(0.4, 0.45, 0.55, 1.0)
+    if focused or hovered then
+        sgp.sgp_set_color(0.145, 0.388, 0.922, 1.0)
+    else
+        sgp.sgp_set_color(0.4, 0.45, 0.55, 1.0)
+    end
     drawRect(sx, sy, w, h)
     if checked then
         colorBorderedRect(sx + 3, sy + 3, math.max(2, w - 6), math.max(2, h - 6), { r = 37, g = 99, b = 235, a = 255 }, math.max(0, cr - 2))
@@ -516,27 +531,46 @@ render_api.draw_hr = function(x, y, w, h, color)
     colorRect(sx, sy, w, math.max(1, h), color or { r = 203, g = 213, b = 225, a = 255 })
 end
 
-render_api.draw_progress = function(x, y, w, h, ratio, kind)
+render_api.draw_progress = function(x, y, w, h, ratio, kind, hovered, active, focused)
     local sx = x + render_api.window.x - render_api.scroll_x
     local sy = y + render_api.window.y - render_api.scroll_y
     ratio = math.max(0, math.min(1, tonumber(ratio) or 0))
+    if kind == "range" then
+        -- Track centered vertically inside the slider hit box
+        local track_h = math.max(6, math.floor(h * 0.38))
+        local track_y = sy + (h - track_h) * 0.5
+        local track_cr = math.floor(track_h * 0.5)
+        colorBorderedRect(sx, track_y, w, track_h, { r = 203, g = 213, b = 225, a = 255 }, track_cr)
+        if ratio > 0 then
+            colorBorderedRect(sx, track_y, math.max(4, w * ratio), track_h, { r = 37, g = 99, b = 235, a = 255 }, track_cr)
+        end
+        local thumb_d = math.max(16, h)
+        local thumb_x = sx + (w - thumb_d) * ratio
+        local thumb_y = sy + (h - thumb_d) * 0.5
+        if active or focused or hovered then
+            colorBorderedRect(thumb_x - 2, thumb_y - 2, thumb_d + 4, thumb_d + 4, { r = 147, g = 197, b = 253, a = 220 }, (thumb_d + 4) * 0.5)
+        end
+        local thumb_col = active and { r = 29, g = 78, b = 216, a = 255 } or { r = 15, g = 23, b = 42, a = 255 }
+        colorBorderedRect(thumb_x, thumb_y, thumb_d, thumb_d, thumb_col, thumb_d * 0.5)
+        return
+    end
     local cr = math.floor(h * 0.4)
     colorBorderedRect(sx, sy, w, h, { r = 226, g = 232, b = 240, a = 255 }, cr)
     if ratio > 0 then
         local fill_col = (kind == "meter") and { r = 22, g = 163, b = 74, a = 255 } or { r = 37, g = 99, b = 235, a = 255 }
         colorBorderedRect(sx, sy, math.max(2, w * ratio), h, fill_col, cr)
     end
-    if kind == "range" then
-        local thumb_x = sx + (w - h) * ratio
-        colorBorderedRect(thumb_x, sy - 2, h + 4, h + 4, { r = 15, g = 23, b = 42, a = 255 }, (h + 4) * 0.5)
-    end
 end
 
-render_api.draw_select = function(x, y, w, h, label_text)
+render_api.draw_select = function(x, y, w, h, label_text, hovered, focused)
     local sx = x + render_api.window.x - render_api.scroll_x
     local sy = y + render_api.window.y - render_api.scroll_y
     colorBorderedRect(sx, sy, w, h, { r = 248, g = 250, b = 252, a = 255 }, 4)
-    sgp.sgp_set_color(0.58, 0.64, 0.72, 1.0)
+    if focused or hovered then
+        sgp.sgp_set_color(0.145, 0.388, 0.922, 1.0)
+    else
+        sgp.sgp_set_color(0.58, 0.64, 0.72, 1.0)
+    end
     drawRect(sx, sy, w, h)
     if label_text and #label_text > 0 then
         render_api.set_text_align("left")
@@ -545,6 +579,27 @@ render_api.draw_select = function(x, y, w, h, label_text)
     end
     drawLine(sx + w - 14, sy + h * 0.4, sx + w - 10, sy + h * 0.6)
     drawLine(sx + w - 10, sy + h * 0.6, sx + w - 6,  sy + h * 0.4)
+end
+
+render_api.draw_select_popup = function(x, y, w, item_h, options, selected_idx, hover_idx)
+    if not options or #options == 0 then return end
+    local sx = x + render_api.window.x - render_api.scroll_x
+    local sy = y + render_api.window.y - render_api.scroll_y
+    local total_h = #options * item_h
+    colorBorderedRect(sx, sy, w, total_h, { r = 255, g = 255, b = 255, a = 255 }, 4)
+    for idx, opt in ipairs(options) do
+        local iy = sy + (idx - 1) * item_h
+        if idx == hover_idx then
+            colorRect(sx + 1, iy + 1, w - 2, item_h - 2, { r = 219, g = 234, b = 254, a = 255 })
+        elseif idx == selected_idx then
+            colorRect(sx + 1, iy + 1, w - 2, item_h - 2, { r = 241, g = 245, b = 249, a = 255 })
+        end
+        render_api.set_text_align("left")
+        render_api.set_text_color({ r = 15, g = 23, b = 42, a = 255 })
+        fs.fonsDrawText(state.fons, sx + 8, iy + 4, opt.label or opt.value or "", nil)
+    end
+    sgp.sgp_set_color(0.145, 0.388, 0.922, 1.0)
+    drawRect(sx, sy, w, total_h)
 end
 
 render_api.draw_canvas_cmds = function(x, y, w, h, cmds)

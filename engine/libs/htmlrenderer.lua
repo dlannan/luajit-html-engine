@@ -21,7 +21,8 @@ local frame 		= { focussed = nil, top = 0.0, left = 0.0, width = 0.0, height = 0
 -- Load the cbor data and process it
 
 local function loadcbor( ctx, cbordata )
-
+	frame.left = 0.0
+	frame.top  = 0.0
 	htmldom.loadcborfile( ctx, cbordata, frame, cursor)
 end
 
@@ -30,7 +31,8 @@ end
 -- Load the xml file and process it
 
 local function load( ctx, filename )
-
+	frame.left = 0.0
+	frame.top  = 0.0
 	htmldom.loadxmlfile( ctx, filename, frame, cursor)
 end
 
@@ -38,8 +40,9 @@ end
 -- Load the xml data and process it
 
 local function loaddata( ctx, data )
-
 	htmle.dirty = true
+	frame.left = 0.0
+	frame.top  = 0.0
 	htmldom.loadxmldata( ctx, data, frame, cursor)
 end
 
