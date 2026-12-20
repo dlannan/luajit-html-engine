@@ -1,491 +1,575 @@
--- The html dom here does not currently follow much of the spec.
---  Why?: Its not a priority. I want to be able to render as a UI first. Then worry about compat later.
---        Additionally, there is _alot_ of parts to the dom that are just not that useful in the way
---        it is described in the WW3C doc. 
---        Also, I want to do a single pass renderer. I dont want to do multiple passes over the xml and dom.
---        Mainly because there are ways to get around the need to pass multiple times, while also reducing 
---        the complexity of parsing and rendering the page.
---
--- This dom will be simple.
---
--- The structure is just a tree of the element ids that are generated as the xml is parsed.
--- Elements are processed on thier close tags and the dom may be updated at anytime between tags.
+--------------------------------------------------------------------------------
+-- Expanded HTML5 / CSS3 DOM Pipeline for luajit-html-engine
+-- Implements:
+--   * Full CSS3 cascade with selector specificity, !important, inline styles,
+--     CSS custom properties (var()), @media queries, and selective inheritance
+--   * Preserves element-mutated typography/list/notextprocess state cleanly
+--   * Text nodes always stay inline and never re-parse container box shorthands
+--   * External stylesheet & script loading via htmlnet.lua
+--   * Real inline/external <script> collection & Duktape execution hook
+--------------------------------------------------------------------------------
+local tinsert      = table.insert
+local tremove      = table.remove
 
-local tinsert       = table.insert 
-local tremove       = table.remove
-
-local xmlp 		    = require("engine.libs.xmlparser") 
-local htmle 		= require("engine.libs.htmlelements")
-local layout        = require("engine.libs.htmllayout")
-local rapi 		    = require("engine.libs.htmlrender-api")
-
-local pcss          = require("lua.cssparse")
-local utils         = require("lua.utils")
-
-----------------------------------------------------------------------------------
-
-local htmlelements 	= htmle.elements 
-local FONT_SIZES 	= htmle.FONT_SIZES
-
-----------------------------------------------------------------------------------
-
-local styleempty = { 
-	textsize    = FONT_SIZES.p, 
-	linesize    = FONT_SIZES.p * 1.5, 
-	maxlinesize = 0, 
-	width       = 0, 
-	height      = 0,
-}
-
-styleempty.margin      = htmle.defaultmargin(styleempty)
-styleempty.padding     = htmle.defaultpadding(styleempty)
-styleempty.border      = htmle.defaultborder(styleempty)
-
-local stylestack    = {}
-stylestack[1] = deepcopy(styleempty)
-
-----------------------------------------------------------------------------------
--- Root node always has nil parent.
-local dom_node = {
-    parent      = nil,   -- parent node, used mainly in traversal
-    children    = {},    -- list of child nodes which can contain more child nodes.
-    eid         = nil,
-}
-
-----------------------------------------------------------------------------------
+local xmlp         = require("engine.libs.xmlparser")
+local htmle        = require("engine.libs.htmlelements")
+local htmlelements = htmle.elements
+local layout       = require("engine.libs.htmllayout")
+local libstyle     = require("engine.libs.elements-style")
+local htmlevents   = require("engine.libs.htmlevents")
+local htmlnet      = require("engine.libs.htmlnet")
+local cssselector  = require("engine.libs.styles.cssselector")
+local pcss         = require("lua.cssparse")
+local utils        = require("lua.utils")
 
 local dom = {
-    root        = dom_node,
-    nodeid      = 0,
-    elookup     = {},    -- As elements are added, they are mapped here for fast eid->node fetch
-    styles      = {},    -- A collection of styles loaded in from css and style tags
-    selectors   = {},    -- From the styles a selectors table is build. To be used in xml parsing
+    root       = nil,
+    elookup    = {},
+    nodeid     = 0,
+    styles     = {},
+    selectors  = {},
+    rules      = {},
+    keyframes  = {},
+    scripts    = {},
+    title      = "Untitled",
+    base_url   = "",
+    js_runner  = nil, -- callback(code, filename) wired by browser.lua
 }
 
-local dom_root 		= dom.root
-local curr_node 	= dom_root
+-- Inheritable CSS properties per CSS Cascading Level 4.
+-- Note: font-size, font-weight, and font-style are inherited via their resolved
+-- numeric fields (textsize, fontweight, fontstyle) so UA element defaults like
+-- <h1>, <b>, <i> are not clobbered by an ancestor's raw string declaration.
+local INHERITED_PROPS = {
+    ["color"]           = true,
+    ["font-family"]     = true,
+    ["line-height"]     = true,
+    ["text-align"]      = true,
+    ["text-transform"]  = true,
+    ["letter-spacing"]  = true,
+    ["word-spacing"]    = true,
+    ["white-space"]     = true,
+    ["visibility"]      = true,
+    ["cursor"]          = true,
+    ["list-style-type"] = true,
+}
 
-----------------------------------------------------------------------------------
+local styleempty = {
+    textsize   = htmle.FONT_SIZES.p,
+    linesize   = htmle.FONT_SIZES.p * 1.5,
+    width      = 0,
+    height     = 0,
+    margin     = { top = 0, bottom = 0, left = 0, right = 0 },
+    padding    = { top = 0, bottom = 0, left = 0, right = 0 },
+    border     = { top = 0, bottom = 0, left = 0, right = 0 },
+    opacity    = 1.0,
+    visibility = "visible",
+    position   = "static",
+    css_vars   = {},
+}
 
-dom.stylenone  = function(  )
-	return deepcopy(styleempty)
-end 
+local stylestack = {}
+local curr_node  = nil
 
-----------------------------------------------------------------------------------
-
+--------------------------------------------------------------------------------
 dom.reset = function()
-    dom.root        =  { parent = ni, children = {}, eid = nil }
-    dom.elookup     = {}
-    dom.nodeid      = 0
-    dom.styles      = {}
-    dom.selectors   = {}
-
-    stylestack      = {}
-    stylestack[1]   = deepcopy(styleempty)
-
-    curr_node 	    = dom.root
+    dom.root      = { parent = nil, children = {}, eid = nil }
+    dom.elookup   = {}
+    dom.nodeid    = 0
+    dom.styles    = {}
+    dom.selectors = {}
+    dom.rules     = {}
+    dom.keyframes = {}
+    dom.scripts   = {}
+    dom.title     = "Untitled"
+    stylestack    = {}
+    stylestack[1] = deepcopy(styleempty)
+    curr_node     = dom.root
+    htmlevents.clear_all()
     return dom.root
-end 
+end
 
-----------------------------------------------------------------------------------
--- Get the xml node and remove it.
-dom.delnode = function( node )
-    if(node == nil) then return nil end 
-    -- This isnt overly intuitive, but we want to remove from the parent child list.
+--------------------------------------------------------------------------------
+dom.delnode = function(node)
+    if node == nil then return nil end
     local oldnode = nil
-    if(node.parent) then 
+    if node.parent and node.parent.children then
         local remove = nil
-        for i,v in ipairs(node.parent.children) do 
-            if(v.eid == eid) then
-                remove = i 
+        for i, v in ipairs(node.parent.children) do
+            if v == node or (node.eid and v.eid == node.eid) then
+                remove = i
                 oldnode = v
-                break 
-            end 
-        end 
-        if(remove) then tremove(node.parent.children, remove) end 
+                break
+            end
+        end
+        if remove then tremove(node.parent.children, remove) end
     end
     return oldnode
 end
 
-----------------------------------------------------------------------------------
-
-dom.delelement = function( eid )
-    local node = dom.elookup[eid]
-    return dom.delnode( node )
+dom.delelement = function(eid)
+    return dom.delnode(dom.elookup[eid])
 end
 
-----------------------------------------------------------------------------------
-
-dom.getelement = function( eid )
+dom.getelement = function(eid)
     return dom.elookup[eid]
 end
 
-----------------------------------------------------------------------------------
-
-dom.getparent = function( node )
-    return node.parent
+dom.getparent = function(node)
+    return node and node.parent or nil
 end
 
-----------------------------------------------------------------------------------
-
-dom.addstylesource = function( styledata )
-    
+dom.addstylesource = function(styledata)
     tinsert(dom.styles, styledata)
     return #dom.styles
 end
 
-----------------------------------------------------------------------------------
--- Simple node traversal
----   funcs is a set of functions that are called at different stages 
----   - funcs.pre  - execute before an element 
----   - funcs.post - execute after the exit of an element (like a close tag)
-dom.traversenodes = function( ctx, node, funcs )
-
-    if(node and type(node) == "table") then 
-        funcs.pre(ctx, node)
-        for k,v in pairs(node) do 
-            -- Might be a string index
-            if(type(k) == "number") then
-                if(type(v) == "table") then
-                    dom.traversenodes( ctx, v, funcs ) 
-                end
+--------------------------------------------------------------------------------
+-- Traverse DOM nodes in pre-order / post-order while linking `.parent` pointers
+--------------------------------------------------------------------------------
+dom.traversenodes = function(ctx, node, funcs, parent)
+    if node and type(node) == "table" then
+        if parent and node.parent == nil then
+            node.parent = parent
+        end
+        if funcs.pre then funcs.pre(ctx, node) end
+        for k = 1, #node do
+            local v = node[k]
+            if type(v) == "table" then
+                v.parent = node
+                dom.traversenodes(ctx, v, funcs, node)
             end
         end
-        funcs.post(ctx, node)
+        if funcs.post then funcs.post(ctx, node) end
     end
 end
 
-----------------------------------------------------------------------------------
--- Decode css and build lookups and selects for the html
+--------------------------------------------------------------------------------
+-- Decode CSS stylesheets into ordered CSS3 rules + @font-face + @keyframes
+--------------------------------------------------------------------------------
 dom.processstyles = function()
+    dom.rules = {}
+    dom.selectors = {}
+    dom.keyframes = {}
+    local order = 0
 
-    -- Preprocess fonts first, and pass to rapi 
-    -- Process style css format 1 line at a time. No tokenisation - I dont believe its needed?
-    for i,v in ipairs(dom.styles) do 
-        local csstbl = pcss.parse_css(v.data)
-        local fonts = pcss.preprocess_fonts(v.data)
-        for fi, fv in ipairs(fonts) do 
-            dom.renderCtx.add_font(fv.family, fv.src )
+    for _, v in ipairs(dom.styles) do
+        if type(v.data) == "string" and #v.data > 0 then
+            local fonts = pcss.preprocess_fonts(v.data)
+            for _, fv in ipairs(fonts) do
+                if dom.renderCtx and dom.renderCtx.add_font then
+                    dom.renderCtx.add_font(fv.family, fv.src)
+                end
+            end
+
+            local rules, kf, next_order = pcss.parse_stylesheet(v.data, order)
+            order = next_order
+            for _, r in ipairs(rules) do
+                tinsert(dom.rules, r)
+            end
+            for k, kf_body in pairs(kf) do
+                dom.keyframes[k] = kf_body
+            end
+
+            local legacy = pcss.parse_css(v.data)
+            utils.tmerge(dom.selectors, legacy)
         end
     end
+end
 
-    for i,v in ipairs(dom.styles) do 
-        local csstbl = pcss.parse_css(v.data)
-        -- pcss.print_table(csstbl)
-        utils.tmerge( dom.selectors, csstbl )
+--------------------------------------------------------------------------------
+-- Execute collected inline & external <script> tags via registered Duktape runner
+--------------------------------------------------------------------------------
+dom.processscripts = function()
+    if type(dom.js_runner) ~= "function" then return end
+    for idx, sc in ipairs(dom.scripts) do
+        if sc.code and #sc.code > 0 then
+            dom.js_runner(sc.code, sc.src or ("<inline-script-" .. tostring(idx) .. ">"))
+        end
     end
 end
 
-----------------------------------------------------------------------------------
--- Pass js to duktape so it can be readied to be run. 
---  NOTE: many core doms will need to be registered in duktape for this to work - TBD
-dom.processscripts = function()
-end
-
-----------------------------------------------------------------------------------
--- The style functions for preprocessing style data
+--------------------------------------------------------------------------------
+-- Collect <style>, <link rel="stylesheet">, <title>, <base>, and <script>
+--------------------------------------------------------------------------------
 local stylefuncs = {}
 stylefuncs.pre = function(ctx, xml)
+    if not xml.label then return end
+    local lbl = xml.label:lower()
+    local xarg = xml.xarg or {}
 
-    if(xml.label) then 
-        -- For initial processing, we store style text and css files into a lib. 
-        -- Layout pass handles the application of the styling.
-        if(xml.label == "style" ) then 
-            for k,v in pairs(xml) do 
-                if(type(k) == "number" and type(v) == "string") then
-                    local styledata = {
-                        data    = tostring(v),  -- force string 
-                        srctype = xml.label,    -- changes if using link or css files
-                        node    = xml.parent,   -- which node owns this
-                    }
-                    dom.addstylesource( styledata )
-                end 
+    if lbl == "base" and xarg.href then
+        dom.base_url = xarg.href
+        htmlnet.base_url = xarg.href
+    elseif lbl == "title" and type(xml[1]) == "string" then
+        dom.title = xml[1]:match("^%s*(.-)%s*$")
+    elseif lbl == "style" then
+        local chunks = {}
+        for k = 1, #xml do
+            if type(xml[k]) == "string" then
+                tinsert(chunks, xml[k])
             end
-        elseif(xml.label == "link") then 
-            if(xml.xarg["href"]) then 
-                local styledata = {
-                    data    = utils.loaddata(xml.xarg["href"]),  
-                    srctype = xml.label,    -- changes if using link or css files
-                    node    = xml.parent,   -- which node owns this
-                } 
-                if(xml.xarg["ref"]) then styledata.ref = xml.xarg["ref"] end
-                if(xml.xarg["type"]) then styledata.stype = xml.xarg["type"] end
-                dom.addstylesource( styledata )
-            end
-        end 
-
-        if(xml.label == "script") then 
         end
-    end
-end
-
-----------------------------------------------------------------------------------
-
-stylefuncs.post = function(ctx, xml)
-end
-
-----------------------------------------------------------------------------------
-
-local function check_classes(class, style, label)
-    -- Classes may have multiple selectors - add each
-    local classes = utils.csplit(class, " ")
-    for i, iclass in ipairs(classes) do
-        if(style and iclass) then 
-            if(dom.selectors["."..iclass]) then 
-                style = utils.tmerge(style, dom.selectors["."..iclass])
-            elseif(dom.selectors[label.."."..iclass]) then 
-                style = utils.tmerge(style, dom.selectors[label.."."..iclass])
-            end 
+        if #chunks > 0 then
+            dom.addstylesource({
+                data    = table.concat(chunks, "\n"),
+                srctype = "style",
+                node    = xml.parent,
+            })
         end
-    end
-end
-
-----------------------------------------------------------------------------------
--- The xmlhandler is intended for creating a base dom. With all the info needed
---   to be able to "rerun" the dom tree as needed.
-local nodefuncs = {}
-nodefuncs.pre = function( ctx, xml )
-
-	local currstyle = stylestack[#stylestack]
-	local style = deepcopy(currstyle)
-	local this_node = nil
-
-	local g = { ctx=ctx, cursor = dom.ctx.cursor, frame = dom.ctx.frame, lineboxes = dom.ctx.lineboxes }
-
-	-- Check element names 
-	local label = nil
-	if( xml.label ) then label = string.lower(xml.label) end
-	if(label) then 
-
-        style.etype = label
-		local iselement = htmlelements[label]	
-		if(iselement and iselement.opened) then 
-			-- Assign parent
-			style.pstyle = currstyle
-
-            -- Fetch any selectors on this tag type 
-            if(style and dom.selectors[label]) then 
-                style = utils.tmerge(style, dom.selectors[label]) 
+    elseif lbl == "link" then
+        local rel = (xarg.rel or "stylesheet"):lower()
+        if xarg.href and rel:find("stylesheet", 1, true) then
+            local resp = htmlnet.get(xarg.href)
+            local css_data = (resp and resp.ok) and resp.body or utils.loaddata(xarg.href)
+            if css_data then
+                dom.addstylesource({
+                    data    = css_data,
+                    srctype = "link",
+                    href    = xarg.href,
+                    node    = xml.parent,
+                })
             end
-            local class = xml.xarg["class"]
-            if(class) then check_classes(class, style, label) end
-
-            local id = xml.xarg["id"]
-            if(style and id and dom.selectors["#"..id]) then 
-                style = utils.tmerge(style, dom.selectors["#"..id]) 
-            end
-
-			iselement.opened( g, style, xml ) 
-		end    
-		tinsert(stylestack, style)
-	end 
-
-	if(style.notextprocess == nil) then 
-		for k,v in pairs(xml) do 
-
-			if(type(k) == "number") then
-
-                if(v and type(v) == "string") then
-                    if(string.find(v, "DOCTYPE") == nil) then
-                        local txt = v
-                        xml[k] = {}
-                        xml[k]["label"] = "text"
-                        xml[k]["xarg"] = { text = txt }
-                    end 
+        end
+    elseif lbl == "script" then
+        local stype = (xarg.type or "text/javascript"):lower()
+        if stype == "" or stype:find("javascript", 1, true) or stype == "module" then
+            if xarg.src then
+                local resp = htmlnet.get(xarg.src)
+                if resp and resp.ok and resp.body then
+                    tinsert(dom.scripts, { src = xarg.src, code = resp.body })
                 end
-			end
-		end
-	end 
+            else
+                local chunks = {}
+                for k = 1, #xml do
+                    if type(xml[k]) == "string" then
+                        tinsert(chunks, xml[k])
+                    end
+                end
+                if #chunks > 0 then
+                    tinsert(dom.scripts, { src = nil, code = table.concat(chunks, "\n") })
+                end
+            end
+        end
+    end
+end
+stylefuncs.post = function(ctx, xml) end
 
-    xml.g         = g
-    xml.style     = style
+--------------------------------------------------------------------------------
+-- Compute Cascaded CSS3 Style for a DOM Element
+-- Implements: Inheritance -> Matched Rules sorted by (specificity, order)
+--             -> Inline style="..." -> !important overrides -> var() resolution
+--------------------------------------------------------------------------------
+local function compute_cascaded_style(xml, parent_style, viewport)
+    local style = deepcopy(styleempty)
+    style.pstyle = parent_style
+    style.css_vars = {}
+    if parent_style then
+        if parent_style.css_vars then
+            for vk, vv in pairs(parent_style.css_vars) do
+                style.css_vars[vk] = vv
+            end
+        end
+        style.textsize      = parent_style.textsize or style.textsize
+        style.linesize      = parent_style.linesize or style.linesize
+        style.fontweight    = parent_style.fontweight
+        style.fontstyle     = parent_style.fontstyle
+        style.fontface      = parent_style.fontface
+        style.notextprocess = parent_style.notextprocess
+        if parent_style.list then
+            style.list = deepcopy(parent_style.list)
+        end
+        for prop in pairs(INHERITED_PROPS) do
+            if parent_style[prop] ~= nil then
+                style[prop] = parent_style[prop]
+            end
+        end
+    end
+
+    local state = htmlevents.get_state()
+    local matched = {}
+
+    -- Match all stylesheet rules respecting @media queries
+    for _, rule in ipairs(dom.rules) do
+        if (not rule.media or pcss.evaluate_media_query(rule.media, viewport)) and
+           cssselector.matches_parsed(xml, rule.parsed, state) then
+            tinsert(matched, rule)
+        end
+    end
+
+    -- Sort matched rules by ascending (specificity, source order)
+    table.sort(matched, function(a, b)
+        if a.specificity ~= b.specificity then
+            return a.specificity < b.specificity
+        end
+        return a.order < b.order
+    end)
+
+    -- Apply normal declarations first, tracking !important overrides
+    local imp_props = {}
+    for _, rule in ipairs(matched) do
+        for vk, vv in pairs(rule.custom_vars or {}) do
+            style.css_vars[vk] = vv
+        end
+        for k, v in pairs(rule.declarations) do
+            if k:sub(1, 2) ~= "--" then
+                if rule.important[k] then
+                    imp_props[k] = v
+                elseif imp_props[k] == nil then
+                    style[k] = v
+                end
+            end
+        end
+    end
+
+    -- Apply inline style="..." attribute (higher specificity than stylesheet rules)
+    local inline_str = xml.xarg and xml.xarg.style
+    if type(inline_str) == "string" and #inline_str > 0 then
+        local idecls, iimp, ivars = pcss.parse_inline_style(inline_str)
+        for vk, vv in pairs(ivars) do
+            style.css_vars[vk] = vv
+        end
+        for k, v in pairs(idecls) do
+            if k:sub(1, 2) ~= "--" then
+                if iimp[k] then
+                    imp_props[k] = v
+                elseif imp_props[k] == nil then
+                    style[k] = v
+                end
+            end
+        end
+    end
+
+    -- Apply !important declarations last
+    for k, v in pairs(imp_props) do
+        style[k] = v
+    end
+
+    -- Resolve any var(--name, fallback) references across string properties
+    for k, v in pairs(style) do
+        if type(v) == "string" and v:find("var(", 1, true) then
+            style[k] = pcss.resolve_css_vars(v, style.css_vars)
+        end
+    end
+
+    return style
 end
 
-----------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+-- Build a clean inherited style for an inline text node without copying
+-- container box decorations (background, border, shadow, explicit width/height)
+--------------------------------------------------------------------------------
+local function make_text_style(currstyle)
+    local style = deepcopy(styleempty)
+    style.pstyle        = currstyle
+    style.etype         = "text"
+    style.display       = (currstyle and currstyle.display == "none") and "none" or "inline"
+    style.textsize      = (currstyle and currstyle.textsize) or style.textsize
+    style.linesize      = (currstyle and currstyle.linesize) or style.linesize
+    style.fontweight    = currstyle and currstyle.fontweight or nil
+    style.fontstyle     = currstyle and currstyle.fontstyle or nil
+    style.fontface      = currstyle and currstyle.fontface or nil
+    style.color         = currstyle and currstyle.color or nil
+    style["color"]      = currstyle and currstyle["color"] or nil
+    style["text-align"] = currstyle and currstyle["text-align"] or nil
+    style.text_transform = currstyle and currstyle.text_transform or nil
+    style.white_space   = currstyle and currstyle.white_space or nil
+    style.visibility    = (currstyle and currstyle.visibility) or "visible"
+    style.opacity       = (currstyle and currstyle.opacity) or 1.0
+    style.list          = currstyle and currstyle.list or nil
+    -- Preserve right margin from parent so word wrapping respects blockquote/container margins
+    style.margin.right  = (currstyle and currstyle.margin and currstyle.margin.right) or 0
+    return style
+end
+
+--------------------------------------------------------------------------------
+-- DOM Construction Traversal
+--------------------------------------------------------------------------------
+local nodefuncs = {}
+nodefuncs.pre = function(ctx, xml)
+    local currstyle = stylestack[#stylestack]
+    local viewport = {
+        width  = dom.ctx and dom.ctx.frame and dom.ctx.frame.width or 1280,
+        height = dom.ctx and dom.ctx.frame and dom.ctx.frame.height or 720,
+    }
+    local style
+    local g = {
+        ctx       = ctx,
+        cursor    = dom.ctx.cursor,
+        frame     = dom.ctx.frame,
+        lineboxes = dom.ctx.lineboxes,
+    }
+
+    local label = xml.label and string.lower(xml.label) or nil
+    if label then
+        xml.label = label
+        xml.xarg = xml.xarg or {}
+        if label == "text" then
+            style = make_text_style(currstyle)
+        else
+            style = compute_cascaded_style(xml, currstyle, viewport)
+        end
+        style.etype = label
+
+        -- Fallback to generic span handler for unknown custom HTML elements
+        local iselement = htmlelements[label] or htmlelements["span"]
+        if iselement and iselement.opened then
+            iselement.opened(g, style, xml)
+        end
+        tinsert(stylestack, style)
+    else
+        style = deepcopy(currstyle)
+    end
+
+    -- Convert inline string children into text nodes unless skipped (script/style/etc.)
+    if style.notextprocess == nil and style.display ~= "none" then
+        for k = 1, #xml do
+            local v = xml[k]
+            if type(v) == "string" and not v:find("DOCTYPE", 1, true) then
+                xml[k] = {
+                    label  = "text",
+                    xarg   = { text = v },
+                    parent = xml,
+                }
+            end
+        end
+    end
+
+    xml.g     = g
+    xml.style = style
+    if xml.eid then
+        dom.elookup[xml.eid] = xml
+    end
+end
 
 nodefuncs.post = function(ctx, xml)
+    local label = xml.label
+    if label then
+        local style = stylestack[#stylestack]
+        local g     = xml.g
+        local iselement = htmlelements[label] or htmlelements["span"]
+        if iselement and iselement.closed then
+            iselement.closed(g, style, xml)
+            if style.elementid then
+                local element = layout.getelement(style.elementid)
+                if element then
+                    xml.geom = layout.getelementdim(element.id)
+                end
+            end
+        end
+        tremove(stylestack)
+    end
+end
 
-    local style     = stylestack[#stylestack]
-    local g         = xml.g
-    local label     = xml.label
-    
-	-- Check label to close the element
-	if(label) then 
-		local iselement = htmlelements[label]
-		if(iselement and iselement.closed) then 
-
-            iselement.closed( g, style, xml ) 
-            local element 		= layout.getelement(style.elementid)
-            xml.geom = layout.getelementdim(element.id)
-        end 
-		tremove( stylestack ) 
-	end
-end 
-
-----------------------------------------------------------------------------------
-
-dom.loadxmlfile = function( self, filename, frame, cursor )
+--------------------------------------------------------------------------------
+-- Public Document Loaders
+--------------------------------------------------------------------------------
+dom.loadxmlfile = function(self, filename, frame, cursor)
+    -- Reset layout and cursor cleanly on every fresh document load
+    layout.reset()
+    if cursor then
+        cursor.top          = 0.0
+        cursor.left         = 0.0
+        cursor.element_top  = nil
+        cursor.element_left = nil
+    end
 
     dom.ctx = {
-        frame       = frame,
-        cursor      = cursor,
-        lineboxes   = {},
+        frame     = frame,
+        cursor    = cursor,
+        lineboxes = {},
     }
-
-    dom.renderCtx = self.renderCtx 
+    dom.renderCtx = self.renderCtx
     curr_node = dom.reset()
+    local resp = htmlnet.request({ url = filename, method = "GET", base_url = "" })
+    local resolved_url = (resp and resp.url and #resp.url > 0) and resp.url or filename
+    dom.base_url = resolved_url
+    htmlnet.base_url = resolved_url
 
-	--local filename = "/data/html/sample02-forms.html"
-	local xml = utils.loaddata(filename)
-	local xmldata = xmlp.parse(xml)
-
-    -- print(xmldata)
-    -- utils.savedata("temp_xml.lua", utils.tdump(xmldata))
+    local xml_str = (resp and resp.ok) and resp.body or utils.loaddata(filename)
+    local xmldata = xmlp.parse(xml_str or "")
     dom.loadxml(xmldata)
-
-    --layout.ltreeprint()
 end
 
-----------------------------------------------------------------------------------
-
-dom.loadxmldata = function( self, data, frame, cursor )
-
+dom.loadxmldata = function(self, data, frame, cursor)
     dom.ctx = {
-        frame       = frame,
-        cursor      = cursor,
-        lineboxes   = {},
+        frame     = frame,
+        cursor    = cursor,
+        lineboxes = {},
     }
-
-    dom.renderCtx = self.renderCtx 
-    -- curr_node = dom.reset()
+    dom.renderCtx = self.renderCtx
+    stylestack = { deepcopy(styleempty) }
+    dom.styles = {}
+    dom.scripts = {}
     curr_node = dom.root
-
-    -- print(data)
-    -- utils.savedata("temp_data.lua", utils.tdump(data))
     dom.loadxml(data)
-
-    -- layout.ltreeprint()
 end
 
-----------------------------------------------------------------------------------
-
-dom.loadcborfile = function( self, cbordata, frame, cursor )
-
+dom.loadcborfile = function(self, cbordata, frame, cursor)
+    layout.reset()
     dom.ctx = {
-        frame       = frame,
-        cursor      = cursor,
-        lineboxes   = {},
+        frame     = frame,
+        cursor    = cursor,
+        lineboxes = {},
     }
-
-    dom.renderCtx = self.renderCtx 
+    dom.renderCtx = self.renderCtx
     curr_node = dom.reset()
-    utils.savedata("temp_cbor.lua", utils.tdump(cbordata))
-    --dom.loadcbor(cbordata)
-
-    layout.ltreeprint()
+    if type(cbordata) == "table" then
+        dom.loadxml(cbordata)
+    end
 end
 
-----------------------------------------------------------------------------------
--- A variant of loadxml that uses cbor table structure instead
-dom.loadcbor = function( xmldata )
+dom.loadcbor = function(xmldata)
+    dom.loadxml(xmldata)
+end
 
-    -- TODO: Put validation here later
+dom.loadxml = function(xmldata)
     dom.xmldoc = xmldata
-
-    -- Pre process all style and css - this allows lookups when xml is processed and layout
-    dom.traversenodes( dom.renderCtx, dom.xmldoc, stylefuncs) 
-
-    dom.processstyles() 
-    dom.processscripts()
-
-    -- Process the xml into our elements and dom tree items
-    dom.traversenodes( dom.renderCtx, dom.xmldoc, nodefuncs ) 
-    -- xmlp.dumpxml(dom.xmldoc)
-
-    -- remove parent style hierarchies from nodes
-    dom.traversenodes( dom.renderCtx, dom.xmldoc, {
+    htmlevents.dom_root = xmldata
+    dom.traversenodes(dom.renderCtx, dom.xmldoc, stylefuncs, nil)
+    dom.processstyles()
+    dom.traversenodes(dom.renderCtx, dom.xmldoc, nodefuncs, nil)
+    -- Clean up circular pstyle references for serialization safety
+    dom.traversenodes(dom.renderCtx, dom.xmldoc, {
         pre = function(ctx, xml)
-            if(xml.style and xml.style.pstyle) then xml.style.pstyle = nil end
+            if xml.style and xml.style.pstyle then xml.style.pstyle = nil end
         end,
-        post = function(ctx, xml)
-        end,
-    })
-
-    -- print("----> ", utils.tdump(dom.xmldoc))
-end
-
-----------------------------------------------------------------------------------
-
-dom.loadxml = function( xmldata )
-
-    -- TODO: Put validation here later
-    dom.xmldoc = xmldata
-
-    -- Pre process all style and css - this allows lookups when xml is processed and layout
-    dom.traversenodes( dom.renderCtx, dom.xmldoc, stylefuncs) 
-
-    dom.processstyles() 
+        post = function() end,
+    }, nil)
     dom.processscripts()
-
-    -- Process the xml into our elements and dom tree items
-    dom.traversenodes( dom.renderCtx, dom.xmldoc, nodefuncs ) 
-    -- xmlp.dumpxml(dom.xmldoc)
-
-    -- remove parent style hierarchies from nodes
-    dom.traversenodes( dom.renderCtx, dom.xmldoc, {
-        pre = function(ctx, xml)
-            if(xml.style and xml.style.pstyle) then xml.style.pstyle = nil end
-        end,
-        post = function(ctx, xml)
-        end,
-    })
-
-    -- print("----> ", utils.tdump(dom.xmldoc))
 end
-
-----------------------------------------------------------------------------------
 
 dom.layout = function(frame, cursor)
-
-    dom.traversenodes( dom.renderCtx, dom.xmldoc, {
-        pre = function(ctx, xml)
-        end,
+    dom.traversenodes(dom.renderCtx, dom.xmldoc, {
+        pre = function() end,
         post = function(ctx, xml)
-            if(xml.label) then 
+            if xml.label then
                 local iselement = htmlelements[xml.label]
-                if(iselement and iselement.layout) then 
-                    iselement.layout( ctx, xml ) 
+                if iselement and iselement.layout then
+                    iselement.layout(ctx, xml)
                 end
             end
         end,
-    }) 
+    }, nil)
 end
-
-----------------------------------------------------------------------------------
 
 dom.render = function(frame, cursor)
-    
-    --xmlhandler( dom.renderCtx, dom.xmldoc )
-    -- Do a normal traverse of the dom tree - not xml tree
-    local geom = layout.getgeom()
-
-    -- visit each node like layout does and call layout methods
-    -- dom.traversenodes( dom.root, function(node) 
-    --     local e = layout.getelement(node.eid)
-    --     if(e) then 
-    --         local iselement = htmlelements[e.etype]
-    --         if(iselement) then 
-    --             local obj 			= geom.get( e.gid )
-    --             e.width 		= obj.width
-    --             e.height 		= obj.height
-    --             geom.renew( e.gid, e.pos.left, e.pos.top, e.width, e.height )
-    --         end
-    --     end
-    -- end)    
+    -- Layout tree is already built; reserved for dynamic reflow hooks
 end
 
-----------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+-- CSS Selector Query Helpers (used by Duktape DOM bridge & scripts)
+--------------------------------------------------------------------------------
+dom.query_selector = function(selector, root)
+    return cssselector.query_selector(root or dom.xmldoc, selector, htmlevents.get_state())
+end
 
-return dom 
+dom.query_selector_all = function(selector, root)
+    return cssselector.query_selector_all(root or dom.xmldoc, selector, htmlevents.get_state())
+end
 
-----------------------------------------------------------------------------------
+dom.stylenone = function()
+    return deepcopy(styleempty)
+end
+
+return dom

@@ -1,114 +1,119 @@
-----------------------------------------------------------------------------------
--- Html element rendering. 
---
--- 		Each element has a style setup (element entry) and a style cleanup (element exit)
+--------------------------------------------------------------------------------
+-- Expanded HTML5 Element Registry for luajit-html-engine
+-- Covers 70+ standard HTML5 elements across headings, text, semantic layout,
+-- forms, tables, lists, media, canvas, metadata, styles, and scripts.
+--------------------------------------------------------------------------------
+local htmlelements   = {}
+local dirty_elements = true
+local common         = require("engine.libs.elements-common")
+local libstyle       = require("engine.libs.elements-style")
+local layout         = require("engine.libs.htmllayout")
 
-----------------------------------------------------------------------------------
+local headings       = require("engine.libs.elements.headings")
+local semantic_block = require("engine.libs.elements.semantic_block")
+local inline_format  = require("engine.libs.elements.inline_format")
+local pre_code       = require("engine.libs.elements.pre_code")
+local dl_list        = require("engine.libs.elements.dl_list")
+local table_section  = require("engine.libs.elements.table_section")
+local select_el      = require("engine.libs.elements.select")
+local fieldset_el    = require("engine.libs.elements.fieldset")
+local progress_el    = require("engine.libs.elements.progress")
+local meta_head      = require("engine.libs.elements.meta_head")
 
-local tinsert 	= table.insert
-local tremove 	= table.remove
+-- Headings
+htmlelements["h1"] = headings
+htmlelements["h2"] = headings
+htmlelements["h3"] = headings
+htmlelements["h4"] = headings
+htmlelements["h5"] = headings
+htmlelements["h6"] = headings
 
-local tcolor = { r=0.0, b=1.0, g=0.0, a=1.0 }
+-- Text & Inline Formatting
+htmlelements["a"]          = require("engine.libs.elements.anchor")
+htmlelements["span"]       = require("engine.libs.elements.span")
+htmlelements["text"]       = require("engine.libs.elements.text")
+htmlelements["p"]          = require("engine.libs.elements.text_paragraph")
+htmlelements["i"]          = require("engine.libs.elements.text_italics")
+htmlelements["em"]         = require("engine.libs.elements.text_italics")
+htmlelements["b"]          = require("engine.libs.elements.text_bold")
+htmlelements["strong"]     = require("engine.libs.elements.text_bold")
+htmlelements["u"]          = require("engine.libs.elements.text_underline")
+htmlelements["s"]          = require("engine.libs.elements.text_strikethrough")
+htmlelements["br"]         = require("engine.libs.elements.br")
+htmlelements["hr"]         = require("engine.libs.elements.hr")
+htmlelements["blockquote"] = require("engine.libs.elements.blockquote")
+htmlelements["pre"]        = pre_code
+htmlelements["code"]       = pre_code
+htmlelements["kbd"]        = pre_code
+htmlelements["samp"]       = pre_code
 
-----------------------------------------------------------------------------------
+for _, tag in ipairs({ "small", "mark", "sub", "sup", "del", "ins", "abbr", "cite", "q", "time", "var" }) do
+    htmlelements[tag] = inline_format
+end
 
-local htmlelements 		= {}
-local dirty_elements 	= true
+-- Semantic HTML5 Block Containers
+htmlelements["body"] = require("engine.libs.elements.body")
+htmlelements["html"] = require("engine.libs.elements.html")
+htmlelements["div"]  = require("engine.libs.elements.div")
+for _, tag in ipairs({ "section", "article", "nav", "header", "footer", "main", "aside", "figure", "figcaption", "address", "details", "summary", "dialog" }) do
+    htmlelements[tag] = semantic_block
+end
 
-local common    			= require("engine.libs.elements-common")
-local libstyle  			= require("engine.libs.elements-style")
-local layout 				= require("engine.libs.htmllayout")
+-- Lists
+htmlelements["ol"] = require("engine.libs.elements.list_ordered")
+htmlelements["ul"] = require("engine.libs.elements.list_unordered")
+htmlelements["li"] = require("engine.libs.elements.list_li")
+htmlelements["dl"] = dl_list
+htmlelements["dt"] = dl_list
+htmlelements["dd"] = dl_list
 
--- Element behaviour	Reads cursor	Writes cursor	Spatial effect
--- text	                top/left	    left	        consumes inline X
--- heading	            top/left	    ?	            block flow
--- div	                top/left	    ?	            establishes container
--- button	            top/left	    ?	            expands around children
--- absolute	            maybe	        no	            independent position
+-- Tables
+htmlelements["table"]    = require("engine.libs.elements.table")
+htmlelements["th"]       = require("engine.libs.elements.table_th")
+htmlelements["tr"]       = require("engine.libs.elements.table_tr")
+htmlelements["td"]       = require("engine.libs.elements.table_td")
+htmlelements["thead"]    = table_section
+htmlelements["tbody"]    = table_section
+htmlelements["tfoot"]    = table_section
+htmlelements["caption"]  = table_section
+htmlelements["colgroup"] = table_section
+htmlelements["col"]      = table_section
 
-----------------------------------------------------------------------------------
--- Heading elements 
-htmlelements["h1"]  		= require("engine.libs.elements.headings")
-htmlelements["h2"]  		= require("engine.libs.elements.headings")
-htmlelements["h3"]  		= require("engine.libs.elements.headings")
-htmlelements["h4"]  		= require("engine.libs.elements.headings")
-htmlelements["h5"]  		= require("engine.libs.elements.headings")
-htmlelements["h6"]  		= require("engine.libs.elements.headings")
+-- Forms, Controls & Media
+htmlelements["img"]      = require("engine.libs.elements.img")
+htmlelements["canvas"]   = require("engine.libs.elements.canvas")
+htmlelements["button"]   = require("engine.libs.elements.button")
+htmlelements["form"]     = require("engine.libs.elements.form")
+htmlelements["label"]    = require("engine.libs.elements.label")
+htmlelements["input"]    = require("engine.libs.elements.input")
+htmlelements["textarea"] = require("engine.libs.elements.textarea")
+htmlelements["select"]   = select_el
+htmlelements["option"]   = select_el
+htmlelements["optgroup"] = select_el
+htmlelements["fieldset"] = fieldset_el
+htmlelements["legend"]   = fieldset_el
+htmlelements["progress"] = progress_el
+htmlelements["meter"]    = progress_el
 
-----------------------------------------------------------------------------------
--- Text elements 
-htmlelements["a"]  			= require("engine.libs.elements.anchor")
-
-htmlelements["text"]  		= require("engine.libs.elements.text")
-htmlelements["p"]  			= require("engine.libs.elements.text_paragraph")
-htmlelements["i"]  			= require("engine.libs.elements.text_italics")
-htmlelements["em"] 			= require("engine.libs.elements.text_italics")
-htmlelements["b"]  			= require("engine.libs.elements.text_bold")
-htmlelements["strong"] 		= require("engine.libs.elements.text_bold")
-htmlelements["u"] 			= require("engine.libs.elements.text_underline")
-htmlelements["s"] 			= require("engine.libs.elements.text_strikethrough")
-htmlelements["br"]  		= require("engine.libs.elements.br")
-htmlelements["blockquote"] 	= require("engine.libs.elements.blockquote")
-
-----------------------------------------------------------------------------------
--- Table elements
-htmlelements["table"] 		= require("engine.libs.elements.table")
-htmlelements["th"] 			= require("engine.libs.elements.table_th")
-htmlelements["tr"] 			= require("engine.libs.elements.table_tr")
-htmlelements["td"] 			= require("engine.libs.elements.table_td")
-
-----------------------------------------------------------------------------------
--- Complex elements 
-htmlelements["img"]  		= require("engine.libs.elements.img")
-htmlelements["button"]  	= require("engine.libs.elements.button")
-htmlelements["form"] 		= require("engine.libs.elements.form")
-htmlelements["label"] 		= require("engine.libs.elements.label")
-htmlelements["input"] 		= require("engine.libs.elements.input")
-
-----------------------------------------------------------------------------------
--- Base layout elements 
-htmlelements["body"] 		= require("engine.libs.elements.body")
-htmlelements["html"] 		= require("engine.libs.elements.html")
-htmlelements["div"] 		= require("engine.libs.elements.div")
-
-
-htmlelements["ol"] 		= require("engine.libs.elements.list_ordered")
-htmlelements["ul"] 		= require("engine.libs.elements.list_unordered")
-htmlelements["li"] 		= require("engine.libs.elements.list_li")
-
-----------------------------------------------------------------------------------
--- Script elements 
-htmlelements["script"] 		= require("engine.libs.elements.script")
-
-
-----------------------------------------------------------------------------------
--- Style/CSS elements 
-htmlelements["style"] 		= require("engine.libs.elements.style")
-htmlelements["link"] 		= require("engine.libs.elements.link")
-
-----------------------------------------------------------------------------------
--- Head specific elements 
-htmlelements["head"] 		= require("engine.libs.elements.head")
-htmlelements["title"] 		= require("engine.libs.elements.head_title")
-
-----------------------------------------------------------------------------------
+-- Script, Style, Metadata & Head
+htmlelements["script"]   = require("engine.libs.elements.script")
+htmlelements["style"]    = require("engine.libs.elements.style")
+htmlelements["link"]     = require("engine.libs.elements.link")
+htmlelements["head"]     = require("engine.libs.elements.head")
+htmlelements["title"]    = require("engine.libs.elements.head_title")
+htmlelements["meta"]     = meta_head
+htmlelements["base"]     = meta_head
+htmlelements["noscript"] = meta_head
 
 return {
-	FONT_SIZES 		= libstyle.FONT_SIZES,
-
-	addtextobject 	= layout.addtextdefault,
-
-	defaultmargin	= libstyle.defaultmargin,
-	defaultpadding	= libstyle.defaultpadding,
-	defaultborder	= libstyle.defaultborder,
-	
-	elements 		= htmlelements, 
-	init			= layout.init,
-	drawall			= layout.drawall,
-	reset 			= layout.reset,
-
-	-- Use this flag to update elements
-	dirty 			= dirty_elements,
+    FONT_SIZES     = libstyle.FONT_SIZES,
+    addtextobject  = layout.addtextobject,
+    defaultmargin  = libstyle.defaultmargin,
+    defaultpadding = libstyle.defaultpadding,
+    defaultborder  = libstyle.defaultborder,
+    elements       = htmlelements,
+    init           = layout.init,
+    drawall        = layout.drawall,
+    reset          = layout.reset,
+    dirty          = dirty_elements,
 }
-
-----------------------------------------------------------------------------------

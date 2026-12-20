@@ -65,6 +65,8 @@ dirtools.add_default_paths = function(path)
     package.path    = package.path..";"..path.."/ffi/sokol/?.lua"
     package.path    = package.path..";"..path.."lua/?.lua"
     package.path    = package.path..";"..path.."lua/?/init.lua"
+    package.path    = package.path..";"..path.."lua/net/?.lua"
+    package.path    = package.path..";"..path.."lua/net/?/init.lua"
     package.path    = package.path..";"..path.."/?.lua"
 end
 
@@ -246,17 +248,15 @@ dirtools.get_app_path = function( expected_root_folder )
         if(cmdh) then base_dir = cmdh:read("*a"); cmdh:close() end
     end
 
+    base_dir = base_dir:gsub("[\r\n]+$", "")
     if(expected_root_folder) then
         local folder_name = expected_root_folder
-        local last_folder, remain = string.match(base_dir, "(.-"..folder_name..")(.-)")
-        last_folder = last_folder or ""
-        remain = remain or ""
-
-        remain = remain:gsub("%s+", "")
-        if(string.len(last_folder) > 0) then             
+        local last_folder = string.match(base_dir, "(.-"..folder_name.."[^\\/]*)[\\/]")
+                         or string.match(base_dir, "(.-"..folder_name.."[^\\/]*)$")
+        if(last_folder and string.len(last_folder) > 0) then
             base_dir = last_folder..sep
-        else 
-            base_dir = "" 
+        else
+            base_dir = ""
         end
     end
     -- log_info("Base Directory: "..base_dir)

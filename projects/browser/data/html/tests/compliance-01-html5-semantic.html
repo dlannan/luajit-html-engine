@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Compliance 01 — HTML5 Semantic Elements &amp; Forms</title>
+  <style>
+    body { background-color: #f8fafc; color: #0f172a; font-size: 14px; padding: 20px; }
+    header { background-color: #0f172a; color: #ffffff; padding: 16px; border-radius: 6px; margin-bottom: 16px; }
+    nav { margin-top: 8px; }
+    nav a { color: #93c5fd; margin-right: 12px; }
+    article { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
+    pre { background-color: #1e293b; color: #e2e8f0; border-radius: 4px; }
+    footer { color: #64748b; font-size: 12px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <!-- HTML5 Comment: Must be ignored cleanly by tokenizer -->
+  <header>
+    <h1>HTML5 Semantic &amp; Entity Compliance &mdash; &copy; 2026</h1>
+    <nav>
+      <a href="compliance-02-css3-cascade-selectors.html">CSS3 Cascade &rarr;</a>
+      <a href="compliance-03-flexbox-layout.html">Flexbox</a>
+      <a href="compliance-04-grid-layout.html">Grid</a>
+    </nav>
+  </header>
+
+  <main>
+    <article>
+      <h2>Semantic Markup &amp; Entities</h2>
+      <p>Entities test: <code>&lt;div&gt;</code> &amp; <code>&quot;quoted&quot;</code> &bull; Price: &euro;49 &ndash; &pound;42 &bull; Highlight: <mark>Active Spec</mark> <del>Deprecated</del> <ins>HTML5</ins>.</p>
+      <hr>
+      <dl>
+        <dt>Void Elements</dt>
+        <dd>meta, hr, br, img, input, link auto-close without trailing slash.</dd>
+        <dt>Raw Text Elements</dt>
+        <dd>script, style, and textarea preserve &lt; and &gt; characters safely.</dd>
+      </dl>
+      <pre>local ok = (1 &lt; 2 and 3 &gt; 1)</pre>
+    </article>
+
+    <section>
+      <form>
+        <fieldset>
+          <legend>Expanded HTML5 Form Controls</legend>
+          <p><label>Username:</label> <input type="text" placeholder="dlannan" value=""></p>
+          <p><label>Password:</label> <input type="password" value="secret123"></p>
+          <p><input type="checkbox" checked> Enable Sokol GP Scissor Clipping</p>
+          <p><input type="radio" name="mode" checked> Flexbox <input type="radio" name="mode"> Grid</p>
+          <p><label>Engine:</label>
+            <select>
+              <option value="luajit" selected>LuaJIT 2.1 + Sokol GP</option>
+              <option value="duktape">Duktape ES5.1</option>
+            </select>
+          </p>
+          <p><label>Compliance:</label> <progress value="85" max="100"></progress> <meter value="92" max="100"></meter></p>
+          <p><label>Zoom:</label> <input type="range" min="50" max="200" value="125"></p>
+          <p><textarea rows="3" cols="40" placeholder="Enter notes..."></textarea></p>
+          <button type="submit">Submit Form</button>
+        </fieldset>
+      </form>
+    </section>
+  </main>
+
+  <footer>Verified against LuaJIT HTML5 Tokenizer &amp; Tree Builder.</footer>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Compliance 04 — CSS Grid Layout Level 1</title>
+  <style>
+    body { background: #f8fafc; color: #0f172a; padding: 24px; font-size: 14px; }
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: 220px 1fr 1fr;
+      gap: 16px;
+      padding: 16px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+    }
+    .sidebar {
+      grid-row: 1 / span 2;
+      background-color: #0f172a;
+      color: #f8fafc;
+      padding: 16px;
+      border-radius: 6px;
+    }
+    .header-span {
+      grid-column: 2 / span 2;
+      background-color: #eff6ff;
+      border: 1px solid #bfdbfe;
+      padding: 16px;
+      border-radius: 6px;
+    }
+    .metric-card {
+      background-color: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 16px;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <h1>CSS Grid Track Solver (repeat, fr, spans, gap)</h1>
+  <div class="dashboard-grid">
+    <aside class="sidebar">Sidebar (220px, row span 2)</aside>
+    <header class="header-span">Header Banner (col 2 / span 2)</header>
+    <div class="metric-card">Column 2 (1fr)</div>
+    <div class="metric-card">Column 3 (1fr)</div>
+  </div>
+</body>
+</html>

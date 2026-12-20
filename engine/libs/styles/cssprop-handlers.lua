@@ -1,73 +1,111 @@
--- A list of the most common properties that I will implement that should result in a 
---  reasonably good coverage of general css for html rendering.
+--------------------------------------------------------------------------------
+-- Complete CSS Property Handler Registry for luajit-html-engine
+-- All 60+ core CSS2.1 / CSS3 / Flexbox / Grid properties wired to real handlers
+--------------------------------------------------------------------------------
+local box    = require("engine.libs.styles.handler-box-model")
+local typo   = require("engine.libs.styles.handler-typography")
+local pos    = require("engine.libs.styles.handler-position")
+local flex   = require("engine.libs.styles.handler-flexbox")
+local grid   = require("engine.libs.styles.handler-grid")
+local visual = require("engine.libs.styles.handler-visual")
 
 local css_properties = {
-    -- Text and Fonts
-    ["color"]            = require("engine.libs.styles.handler-color"),    -- Text color  - this is directly used in the rapi (might extract later)
-    ["font-family"]      = require("engine.libs.styles.handler-font-family"),    -- Font family
-    ["font-size"]        = require("engine.libs.styles.handler-font-size"),      -- Font size
-    ["font-weight"]      = require("engine.libs.styles.handler-font-weight"),    -- Font weight (bold, normal, etc.)
-    ["font-style"]       = require("engine.libs.styles.handler-font-style"),     -- Font style (italic, normal)
-    ["line-height"]      = require("engine.libs.styles.handler-line-height"),    -- Line height
-    ["text-align"]       = require("engine.libs.styles.handler-text-align"),     -- Text alignment (left, right, center)
-    "text-decoration",-- Text decoration (underline, overline, none)
-    "text-transform", -- Text transformation (uppercase, lowercase, capitalize)
-    "letter-spacing", -- Space between letters
-    "word-spacing",   -- Space between words
-    "white-space",    -- White space handling (nowrap, normal, pre)
-    
-    -- Box Model
-    "width",          -- Element width
-    "height",         -- Element height
-    "margin",         -- Margin space
-    "padding",        -- Padding space
-    "border",         -- Border style
-    "border-width",   -- Border width
-    "border-color",   -- Border color
-    "border-radius",  -- Border radius (rounded corners)
-    
-    -- Background
-    "background",     -- Background shorthand (color/image)
-    ["background-color"]  = require("engine.libs.styles.handler-background-color"), -- Background color
-    "background-image", -- Background image URL
-    "background-repeat", -- Repeat pattern (no-repeat, repeat-x, etc.)
-    "background-size", -- Background size (cover, contain, etc.)
-    
-    -- Positioning and Layout
-    ["display"]           = require("engine.libs.styles.handler-display"),  -- Display type (block, inline, flex, etc.)
-    "position",       -- Positioning method (static, relative, absolute, fixed)
-    "top",            -- Position top offset
-    "left",           -- Position left offset
-    "right",          -- Position right offset
-    "bottom",         -- Position bottom offset
-    "z-index",        -- Stack order for elements
-    "float",          -- Float (left, right)
-    "clear",          -- Clear float (none, left, right)
-    
-    -- Flexbox (if using flexbox layout)
-    "flex",           -- Flex properties (grow, shrink, basis)
-    "justify-content",-- Justify content (start, center, space-between)
-    "align-items",    -- Align items (flex-start, center, stretch)
-    "align-self",     -- Align a single item (auto, flex-start, center)
-    
-    -- Visibility and Overflow
-    "visibility",     -- Visibility of element (visible, hidden)
-    "overflow",       -- Overflow (visible, hidden, scroll, auto)
-    "overflow-x",     -- Overflow on X axis
-    "overflow-y",     -- Overflow on Y axis
-    
-    -- Transitions and Animations
-    "transition",     -- Shorthand for transition properties (duration, delay, etc.)
-    "animation",      -- Animation shorthand (name, duration, timing-function, etc.)
-    
-    -- Miscellaneous
-    "opacity",        -- Opacity (transparency)
-    "cursor",         -- Cursor style (pointer, default, etc.)
-    "box-shadow",     -- Box shadow (horizontal, vertical, blur, color)
-    "text-shadow",    -- Text shadow (horizontal, vertical, blur, color)
-    "transform",      -- CSS transformations (rotate, scale, translate)
-    "filter",         -- CSS filters (blur, grayscale, etc.)
-}
+    -- Text & Fonts
+    ["color"]            = require("engine.libs.styles.handler-color"),
+    ["font-family"]      = require("engine.libs.styles.handler-font-family"),
+    ["font-size"]        = require("engine.libs.styles.handler-font-size"),
+    ["font-weight"]      = require("engine.libs.styles.handler-font-weight"),
+    ["font-style"]       = require("engine.libs.styles.handler-font-style"),
+    ["line-height"]      = require("engine.libs.styles.handler-line-height"),
+    ["text-align"]       = require("engine.libs.styles.handler-text-align"),
+    ["text-decoration"]  = typo.text_decoration,
+    ["text-transform"]   = typo.text_transform,
+    ["letter-spacing"]   = typo.letter_spacing,
+    ["word-spacing"]     = typo.word_spacing,
+    ["white-space"]      = typo.white_space,
+    ["text-overflow"]    = typo.text_overflow,
 
+    -- Box Model
+    ["width"]            = box.width,
+    ["height"]           = box.height,
+    ["min-width"]        = box.min_width,
+    ["max-width"]        = box.max_width,
+    ["min-height"]       = box.min_height,
+    ["max-height"]       = box.max_height,
+    ["box-sizing"]       = box.box_sizing,
+    ["margin"]           = box.margin,
+    ["margin-top"]       = box.margin_top,
+    ["margin-right"]     = box.margin_right,
+    ["margin-bottom"]    = box.margin_bottom,
+    ["margin-left"]      = box.margin_left,
+    ["padding"]          = box.padding,
+    ["padding-top"]      = box.padding_top,
+    ["padding-right"]    = box.padding_right,
+    ["padding-bottom"]   = box.padding_bottom,
+    ["padding-left"]     = box.padding_left,
+    ["border"]           = box.border,
+    ["border-top"]       = box.border_top,
+    ["border-right"]     = box.border_right,
+    ["border-bottom"]    = box.border_bottom,
+    ["border-left"]      = box.border_left,
+    ["border-width"]     = box.border_width,
+    ["border-style"]     = box.border_style,
+    ["border-color"]     = box.border_color,
+    ["border-radius"]    = box.border_radius,
+
+    -- Background & Visual
+    ["background"]        = visual.background,
+    ["background-color"]  = require("engine.libs.styles.handler-background-color"),
+    ["background-image"]  = visual.background_image,
+    ["background-repeat"] = visual.background_repeat,
+    ["background-size"]   = visual.background_size,
+    ["opacity"]           = visual.opacity,
+    ["visibility"]        = visual.visibility,
+    ["overflow"]          = visual.overflow,
+    ["overflow-x"]        = visual.overflow_x,
+    ["overflow-y"]        = visual.overflow_y,
+    ["box-shadow"]        = visual.box_shadow,
+    ["text-shadow"]       = visual.text_shadow,
+    ["cursor"]            = visual.cursor,
+    ["transform"]         = visual.transform,
+    ["transition"]        = visual.transition,
+    ["animation"]         = visual.animation,
+    ["filter"]            = visual.filter,
+
+    -- Positioning & Layout
+    ["display"]           = require("engine.libs.styles.handler-display"),
+    ["position"]          = pos.position,
+    ["top"]               = pos.top,
+    ["right"]             = pos.right,
+    ["bottom"]            = pos.bottom,
+    ["left"]              = pos.left,
+    ["z-index"]           = pos.z_index,
+    ["float"]             = pos.float,
+    ["clear"]             = pos.clear,
+
+    -- Flexbox
+    ["flex"]              = flex.flex,
+    ["flex-direction"]    = flex.flex_direction,
+    ["flex-wrap"]         = flex.flex_wrap,
+    ["flex-flow"]         = flex.flex_flow,
+    ["justify-content"]   = flex.justify_content,
+    ["align-items"]       = flex.align_items,
+    ["align-content"]     = flex.align_content,
+    ["align-self"]        = flex.align_self,
+    ["flex-grow"]         = flex.flex_grow,
+    ["flex-shrink"]       = flex.flex_shrink,
+    ["flex-basis"]        = flex.flex_basis,
+    ["order"]             = flex.order,
+    ["gap"]               = flex.gap,
+    ["row-gap"]           = flex.row_gap,
+    ["column-gap"]        = flex.column_gap,
+
+    -- Grid
+    ["grid-template-columns"] = grid.grid_template_columns,
+    ["grid-template-rows"]    = grid.grid_template_rows,
+    ["grid-column"]           = grid.grid_column,
+    ["grid-row"]              = grid.grid_row,
+    ["justify-items"]         = grid.justify_items,
+}
 
 return css_properties

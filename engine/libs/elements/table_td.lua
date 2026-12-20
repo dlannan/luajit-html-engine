@@ -1,29 +1,29 @@
-local common    = require("engine.libs.elements-common")
-local libstyle  = require("engine.libs.elements-style")
-local layout    = require("engine.libs.htmllayout")
-
-
-----------------------------------------------------------------------------------
+local common   = require("engine.libs.elements-common")
+local libstyle = require("engine.libs.elements-style")
+local layout   = require("engine.libs.htmllayout")
 
 return {
-	opened 		= function( g, style, xml )
-		-- libstyle.setpadding(style, 8, 0, 8, 0)
+    opened = function(g, style, xml)
+        local parent_rows = style.pstyle and style.pstyle.elementid and layout.getelement(style.pstyle.elementid) or nil
+        local element = common.elementopen(g, style, xml)
+        if parent_rows and parent_rows.rows then
+            table.insert(parent_rows.rows, { eid = xml.eid, size = 0 })
+            element.rowid = #parent_rows.rows
+        end
+    end,
 
-		local parent_rows = layout.getelement(style.pstyle.elementid)
-		local element = common.elementopen(g, style, xml)
-		table.insert(parent_rows.rows, { eid=xml.eid, size = 0 } )
-		element.rowid = #parent_rows.rows
-	end,
-	closed 		= function( g, style, xml )
-
-		local element 		= layout.getelement(style.elementid)
-		local obj 			= layout.getelementdim( element.id )
-
-		element.width 		= obj.maxX - obj.minX
-		element.height 		= obj.maxY - obj.minY
-		local parent = layout.getelement(style.pstyle.elementid)
-		parent.rows[element.rowid].size = element.width
-	end,
+    closed = function(g, style, xml)
+        local element = style.elementid and layout.getelement(style.elementid) or nil
+        if element then
+            local obj = layout.getelementdim(element.id)
+            if obj then
+                element.width  = obj.maxX - obj.minX
+                element.height = obj.maxY - obj.minY
+            end
+            local parent = style.pstyle and style.pstyle.elementid and layout.getelement(style.pstyle.elementid) or nil
+            if parent and parent.rows and element.rowid and parent.rows[element.rowid] then
+                parent.rows[element.rowid].size = element.width
+            end
+        end
+    end,
 }
-
-----------------------------------------------------------------------------------

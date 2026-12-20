@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Compliance 05 — Duktape DOM Level 3, Events, Fetch, Storage &amp; Canvas 2D</title>
+  <style>
+    body { background: #ffffff; color: #0f172a; padding: 20px; font-size: 14px; }
+    .box { padding: 12px; border: 1px solid #cbd5e1; border-radius: 6px; margin-bottom: 12px; }
+    .active { background-color: #dbeafe; border-color: #2563eb; }
+  </style>
+</head>
+<body>
+  <h1 id="title">Duktape Web API &amp; DOM Bridge</h1>
+  <div id="status" class="box">Initializing script checks...</div>
+  <canvas id="demo-canvas" width="320" height="120" style="border: 1px solid #94a3b8;"></canvas>
+
+  <script>
+    console.log("Running Compliance 05 Web API tests...");
+
+    // 1. DOM querySelector, classList.toggle, style proxy
+    var statusEl = document.querySelector("#status");
+    if (statusEl) {
+      statusEl.classList.toggle("active", true);
+      statusEl.textContent = "DOM querySelector + classList + style OK";
+      statusEl.style.padding = "16px";
+    }
+
+    // 2. Web Storage API
+    localStorage.setItem("engine_test", "luajit-v2");
+    console.assert(localStorage.getItem("engine_test") === "luajit-v2", "localStorage mismatch");
+
+    // 3. Event Capturing & Bubbling
+    var order = [];
+    var parent = document.createElement("div");
+    var child = document.createElement("button");
+    parent.appendChild(child);
+    parent.addEventListener("click", function() { order.push("capture"); }, true);
+    child.addEventListener("click", function() { order.push("target"); }, false);
+    parent.addEventListener("click", function() { order.push("bubble"); }, false);
+    child.dispatchEvent(new Event("click", { bubbles: true }));
+    console.log("Event phases:", order.join(" -> "));
+
+    // 4. Promise + URLSearchParams
+    var u = new URL("https://example.org/test?engine=luajit&ver=2");
+    console.log("Parsed URL param:", u.searchParams.get("engine"));
+    Promise.resolve(42).then(function(v) {
+      console.log("Promise resolved:", v);
+    });
+
+    // 5. Canvas 2D Sokol GP drawing queue
+    var canvas = document.querySelector("#demo-canvas");
+    if (canvas && canvas.getContext) {
+      var ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#eff6ff";
+      ctx.fillRect(0, 0, 320, 120);
+      ctx.fillStyle = "#2563eb";
+      ctx.fillRect(20, 20, 120, 80);
+      ctx.strokeStyle = "#0f172a";
+      ctx.strokeRect(20, 20, 120, 80);
+      ctx.fillStyle = "#0f172a";
+      ctx.fillText("Sokol GP Canvas 2D", 156, 60);
+    }
+  </script>
+</body>
+</html>

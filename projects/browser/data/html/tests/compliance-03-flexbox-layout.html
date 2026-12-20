@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Compliance 03 — CSS Flexbox Layout Level 1</title>
+  <style>
+    body { background: #f8fafc; color: #0f172a; padding: 24px; font-size: 14px; }
+    h1 { font-size: 22px; margin-bottom: 12px; }
+    .flex-row {
+      display: flex;
+      flex-direction: row;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding: 16px;
+      background-color: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      margin-bottom: 20px;
+    }
+    .panel {
+      flex: 1;
+      padding: 16px;
+      background-color: #eff6ff;
+      border: 1px solid #93c5fd;
+      border-radius: 6px;
+    }
+    .panel-wide {
+      flex: 2;
+      padding: 16px;
+      background-color: #ecfdf5;
+      border: 1px solid #86efac;
+      border-radius: 6px;
+    }
+    .flex-wrap-box {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 16px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+    }
+    .chip {
+      width: 180px;
+      height: 48px;
+      padding: 10px;
+      background-color: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <h1>CSS Flexbox Layout Compliance</h1>
+
+  <div class="flex-row">
+    <div class="panel">flex: 1 (25%)</div>
+    <div class="panel-wide">flex: 2 (50%)</div>
+    <div class="panel">flex: 1 (25%)</div>
+  </div>
+
+  <div class="flex-wrap-box">
+    <div class="chip">Flex Item A</div>
+    <div class="chip">Flex Item B</div>
+    <div class="chip">Flex Item C</div>
+    <div class="chip">Flex Item D</div>
+    <div class="chip">Flex Item E</div>
+  </div>
+</body>
+</html>
