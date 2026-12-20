@@ -2,7 +2,7 @@
 A luajit html web rendering engine.
 
 First proto screenshot:
-![alt text](/media/screenshot-2024-12-30_11-50.png)
+![alt text](/media/screenshot-2026-12-20_12-08.png)
 
 ## Overview 
 Initially this will be built with minimal external input - please DO NOT submit PRs, they will be ignored. 
