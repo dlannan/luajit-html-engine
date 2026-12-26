@@ -140,7 +140,9 @@ local function colorBorderedRect(x, y, w, h, color, cr)
                 end
             end
         end
-        points_buffer[idx] = points_buffer[0]
+        if idx <= 28 * 3 then
+            points_buffer[idx] = points_buffer[0]
+        end
         pbuffer[pbuffid] = points_buffer
     end
     sgp.sgp_draw_filled_triangles_strip(points_buffer, 28 * 3 + 1)
@@ -467,13 +469,13 @@ render_api.draw_border = function(x, y, w, h, border, color)
     if (border.right or 0) > 0 then colorRect(sx + w - border.right, sy, border.right, h, c) end
 end
 
-render_api.button = function(text, w, h, color, cnr)
+render_api.button = function(text, w, h, color, cnr, text_color)
     local x = render_api.left + render_api.window.x - render_api.scroll_x
     local y = render_api.top  + render_api.window.y - render_api.scroll_y
     colorBorderedRect(x, y, tonumber(w) or 0, tonumber(h) or 0, color, cnr or 3)
     if text and #text > 0 then
         render_api.set_text_align("left")
-        render_api.set_text_color({ r = 0, g = 0, b = 0, a = 255 })
+        render_api.set_text_color(text_color or { r = 0, g = 0, b = 0, a = 255 })
         fs.fonsDrawText(state.fons, x + 5, y + 2, text, nil)
     end
 end

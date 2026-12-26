@@ -101,7 +101,14 @@ local function updateelement(eid, element, force_update)
         maxY = element.pos.top  + (element.height or 0),
     }
     ltreelib.shuffle(node, node.aabb, newaabb)
-    if force_update then ltreelib.update(node, node.aabb) end
+    node.aabb.minX = newaabb.minX
+    node.aabb.minY = newaabb.minY
+    node.aabb.maxX = newaabb.maxX
+    node.aabb.maxY = newaabb.maxY
+    local is_hidden = (element.style and element.style.display == "none")
+    if not is_hidden and ((element.width or 0) > 0 or (element.height or 0) > 0 or force_update) then
+        ltreelib.update(node, node.aabb)
+    end
 end
 
 local function updatetext(eid, element)
@@ -111,7 +118,9 @@ local function updatetext(eid, element)
     node.aabb.minY = element.pos.top
     node.aabb.maxX = element.pos.left + (element.width or 0)
     node.aabb.maxY = element.pos.top  + (element.height or 0)
-    ltreelib.update(node, node.aabb, 2)
+    if not (element.style and element.style.display == "none") then
+        ltreelib.update(node, node.aabb)
+    end
 end
 
 --------------------------------------------------------------------------------
@@ -121,15 +130,91 @@ local function resolve_available_width(el)
     if el.style and el.style.explicit_width and el.width and el.width > 0 then
         return el.width
     end
-    local parent_el = el.pid and element_ids[el.pid] or nil
-    local frame_w   = (layout.frame and layout.frame.width and layout.frame.width > 0) and layout.frame.width or 960
-    local avail     = frame_w
-    if parent_el and parent_el.style and parent_el.style.explicit_width and parent_el.width > 0 then
-        avail = parent_el.width - (parent_el.padding and ((parent_el.padding.left or 0) + (parent_el.padding.right or 0)) or 0)
+    local frame_w = (layout.frame and layout.frame.width and layout.frame.width > 0) and layout.frame.width or 960
+    local avail   = frame_w
+    local pid     = el.pid
+    while pid do
+        local pel = element_ids[pid]
+        if pel and pel.width and pel.width > 0 and pel.etype ~= "html" then
+            local pp = pel.padding or {}
+            local pb = (pel.style and (pel.style.has_css_border or pel.style.border_color)) and pel.border or {}
+            local inner_w = pel.width
+                - (tonumber(pp.left) or 0) - (tonumber(pp.right) or 0)
+                - (tonumber(pb.left) or 0) - (tonumber(pb.right) or 0)
+            if inner_w > 0 and inner_w < avail then
+                avail = inner_w
+            end
+            if pel.style and pel.style.explicit_width or pel.etype == "body" then
+                break
+            end
+        end
+        pid = pel and pel.pid or nil
     end
     local ml = (el.margin and el.margin.left) or 0
     local mr = (el.margin and el.margin.right) or 0
-    return math.max(el.width or 0, avail - ml - mr)
+    return math.max(1, avail - ml - mr)
+end
+
+local function constrain_item_descendants(item_node, item_el)
+    if not (item_node and item_node.children and item_el) then return end
+    local ip = item_el.padding or {}
+    local has_b = item_el.style and (item_el.style.has_css_border or item_el.style.border_color)
+    local ib = (has_b and item_el.border) or {}
+    local pad_r = tonumber(ip.right) or 0
+    local brd_r = tonumber(ib.right) or 0
+    local pad_b = tonumber(ip.bottom) or 0
+    local brd_b = tonumber(ib.bottom) or 0
+    local inner_right = item_el.pos.left + (item_el.width or 0) - pad_r - brd_r
+    local max_child_bottom = item_el.pos.top + (item_el.height or 0) - pad_b - brd_b
+
+    local function walk(n, right_lim)
+        if not n or not n.children then return end
+        for _, child in ipairs(n.children) do
+            local del = child.object
+            if del and (not del.style or del.style.display ~= "none") then
+                local avail_w = right_lim - (del.pos.left or 0)
+                if avail_w > 1 and (del.width or 0) > avail_w then
+                    del.width = avail_w
+                    if del.etype == "text" then
+                        local robj = nil
+                        for _, r in ipairs(render) do
+                            if r.eid == del.id and r.etype == "text" then robj = r; break end
+                        end
+                        if robj and type(robj.text) == "string" and robj.ctx and robj.ctx.ctx and robj.ctx.ctx.getstyle then
+                            local ctx = robj.ctx.ctx
+                            local fs = (del.style and tonumber(del.style.textsize)) or ctx.fontsize or 14
+                            local fscale = fs / (ctx.fontsize or 14)
+                            local fface = ctx.getstyle(del.style)
+                            local wrap_u = math.max(1, avail_w / (ctx.fontsize or 14))
+                            local _, nh = rapi.text_getsize(robj.text, fscale, fface, wrap_u)
+                            local wrapped_h = (tonumber(nh) or 0) * (ctx.fontsize or 14)
+                            if wrapped_h > (del.height or 0) then
+                                del.height = wrapped_h
+                            end
+                        end
+                    end
+                    child.aabb.maxX = del.pos.left + (del.width or 0)
+                    child.aabb.maxY = del.pos.top  + (del.height or 0)
+                end
+                local cbot = (del.pos.top or 0) + (del.height or 0)
+                if cbot > max_child_bottom then
+                    max_child_bottom = cbot
+                end
+                local cp = del.padding or {}
+                local c_has_b = del.style and (del.style.has_css_border or del.style.border_color)
+                local cb = (c_has_b and del.border) or {}
+                local c_right = math.min(right_lim, (del.pos.left or 0) + (del.width or 0) - (tonumber(cp.right) or 0) - (tonumber(cb.right) or 0))
+                walk(child, c_right)
+            end
+        end
+    end
+
+    walk(item_node, inner_right)
+    local req_h = (max_child_bottom - item_el.pos.top) + pad_b + brd_b
+    if req_h > (item_el.height or 0) then
+        item_el.height = req_h
+        item_node.aabb.maxY = item_el.pos.top + item_el.height
+    end
 end
 
 local function run_advanced_layout_pass()
@@ -185,15 +270,23 @@ local function run_advanced_layout_pass()
                         cnode.aabb.maxX = cel.pos.left + cel.width
                         cnode.aabb.maxY = cel.pos.top  + cel.height
                         translate_descendants(cnode, dx, dy)
+                        constrain_item_descendants(cnode, cel)
+                        local c_rel_b = (cel.pos.top + cel.height) - (el.pos.top + ((el.padding and el.padding.top) or 0))
+                        if c_rel_b > ch then ch = c_rel_b end
                     end
                 end
                 local pad_l = (el.padding and el.padding.left) or 0
                 local pad_r = (el.padding and el.padding.right) or 0
                 local pad_t = (el.padding and el.padding.top) or 0
                 local pad_b = (el.padding and el.padding.bottom) or 0
+                local has_b = el.style and (el.style.has_css_border or el.style.border_color)
+                local brd_l = (has_b and el.border and el.border.left) or 0
+                local brd_r = (has_b and el.border and el.border.right) or 0
+                local brd_t = (has_b and el.border and el.border.top) or 0
+                local brd_b = (has_b and el.border and el.border.bottom) or 0
                 local old_bottom = el.pos.top + (el.height or 0)
-                el.width  = math.max(container_w, cw + pad_l + pad_r)
-                el.height = math.max(el.style.explicit_height and el.height or 0, ch + pad_t + pad_b)
+                el.width  = math.max(container_w, cw + pad_l + pad_r + brd_l + brd_r)
+                el.height = math.max(el.style.explicit_height and el.height or 0, ch + pad_t + pad_b + brd_t + brd_b)
                 node.aabb.minX = el.pos.left
                 node.aabb.minY = el.pos.top
                 node.aabb.maxX = el.pos.left + el.width
@@ -258,18 +351,41 @@ local function run_advanced_layout_pass()
                         cnode.aabb.maxX = cel.pos.left + cel.width
                         cnode.aabb.maxY = cel.pos.top  + cel.height
                         translate_descendants(cnode, dx, dy)
+                        constrain_item_descendants(cnode, cel)
+                        local c_rel_b = (cel.pos.top + cel.height) - (el.pos.top + ((el.padding and el.padding.top) or 0))
+                        if c_rel_b > ch then ch = c_rel_b end
                     end
                 end
                 local pad_l = (el.padding and el.padding.left) or 0
                 local pad_r = (el.padding and el.padding.right) or 0
                 local pad_t = (el.padding and el.padding.top) or 0
                 local pad_b = (el.padding and el.padding.bottom) or 0
-                el.width  = math.max(container_w, cw + pad_l + pad_r)
-                el.height = math.max(el.style.explicit_height and el.height or 0, ch + pad_t + pad_b)
+                local has_b = el.style and (el.style.has_css_border or el.style.border_color)
+                local brd_l = (has_b and el.border and el.border.left) or 0
+                local brd_r = (has_b and el.border and el.border.right) or 0
+                local brd_t = (has_b and el.border and el.border.top) or 0
+                local brd_b = (has_b and el.border and el.border.bottom) or 0
+                local old_bottom = el.pos.top + (el.height or 0)
+                el.width  = math.max(container_w, cw + pad_l + pad_r + brd_l + brd_r)
+                el.height = math.max(el.style.explicit_height and el.height or 0, ch + pad_t + pad_b + brd_t + brd_b)
                 node.aabb.minX = el.pos.left
                 node.aabb.minY = el.pos.top
                 node.aabb.maxX = el.pos.left + el.width
                 node.aabb.maxY = el.pos.top  + el.height
+                local delta_h = (el.pos.top + el.height) - old_bottom
+                if math.abs(delta_h) > 0.5 and node.parent and node.parent.children then
+                    local seen = false
+                    for _, sib in ipairs(node.parent.children) do
+                        if seen and sib.object then
+                            sib.object.pos.top = sib.object.pos.top + delta_h
+                            sib.aabb.minY = sib.aabb.minY + delta_h
+                            sib.aabb.maxY = sib.aabb.maxY + delta_h
+                            translate_descendants(sib, 0, delta_h)
+                        elseif sib == node then
+                            seen = true
+                        end
+                    end
+                end
             end
 
             -- 3. Margin auto horizontal centering for block elements with explicit width
@@ -341,8 +457,9 @@ local function run_advanced_layout_pass()
         if fw > (body_el.width or 0) and not (body_el.style and body_el.style.explicit_width) then
             body_el.width = fw
         end
-        if max_y > (body_el.pos.top or 0) + (body_el.height or 0) then
-            body_el.height = max_y - (body_el.pos.top or 0)
+        local body_pb = (body_el.padding and tonumber(body_el.padding.bottom)) or 0
+        if max_y + body_pb > (body_el.pos.top or 0) + (body_el.height or 0) then
+            body_el.height = (max_y + body_pb) - (body_el.pos.top or 0)
         end
     end
     local view_h = (layout.frame and layout.frame.height) or 600
@@ -354,10 +471,10 @@ end
 --------------------------------------------------------------------------------
 local function render_element_box(ele, style)
     if style.box_shadow then
-        rapi.draw_box_shadow(ele.pos.left, ele.pos.top, ele.width, ele.height, style.box_shadow, style["border-radius"] or 0)
+        rapi.draw_box_shadow(ele.pos.left, ele.pos.top, ele.width, ele.height, style.box_shadow, tonumber(style["border-radius"]) or 0)
     end
-    if style["background-color"] then
-        rapi.draw_rounded_rect_filled(ele.pos.left, ele.pos.top, ele.width, ele.height, style["background-color"], style["border-radius"] or 0)
+    if type(style["background-color"]) == "table" then
+        rapi.draw_rounded_rect_filled(ele.pos.left, ele.pos.top, ele.width, ele.height, style["background-color"], tonumber(style["border-radius"]) or 0)
     end
     if (style.has_css_border or style.border_color) and ele.border and
        ((ele.border.top or 0) > 0 or (ele.border.right or 0) > 0 or
@@ -400,7 +517,7 @@ local function render_one(g, v)
                    or (active_slider and active_slider.ele == ele) or false
 
     local prev_op = rapi.opacity
-    if style.opacity then rapi.set_opacity(prev_op * style.opacity) end
+    local op = tonumber(style.opacity); if op then rapi.set_opacity(prev_op * op) end
 
     local clipped = (style.overflow == "hidden" or style.overflow == "scroll" or style.overflow == "auto")
     if clipped then
@@ -410,22 +527,31 @@ local function render_one(g, v)
     if v.etype == "text" then
         rendertext(g, v)
     elseif v.etype == "button" then
+        local btn_active = is_active
+        if not btn_active and dom_node and htmlevents.active_node then
+            local cur = htmlevents.active_node
+            while cur do
+                if cur == dom_node then btn_active = true; break end
+                cur = cur.parent
+            end
+        end
         rapi.set_cursor_pos(ele.pos.left, ele.pos.top)
         g.ctx.ctx.setstyle(style)
         rapi.set_window_font_scale((style.textsize or 14) / g.ctx.ctx.fontsize)
-        local bg = style["background-color"] or csscolors.buttoncolor
-        if is_active then
+        local bg = (type(style["background-color"]) == "table") and style["background-color"] or csscolors.buttoncolor
+        if btn_active then
             bg = { r = 148, g = 163, b = 184, a = 255 }
         elseif is_hover and not style["background-color"] then
             bg = { r = 203, g = 213, b = 225, a = 255 }
         end
-        rapi.button(v.text or "", ele.width, ele.height, bg, style["border-radius"] or 3)
+        local txt_col = (type(style["color"]) == "table") and style["color"] or nil
+        rapi.button(v.text or "", ele.width, ele.height, bg, tonumber(style["border-radius"]) or 3, txt_col)
         g.ctx.ctx.unsetstyle()
     elseif v.etype == "inputtext" then
         rapi.set_cursor_pos(ele.pos.left, ele.pos.top)
         g.ctx.ctx.setstyle(style)
         rapi.set_window_font_scale((style.textsize or 14) / g.ctx.ctx.fontsize)
-        rapi.input_text(v.text or "", ele.width, ele.height, style.border_color, style["border-radius"] or 3, v.placeholder, is_focus)
+        rapi.input_text(v.text or "", ele.width, ele.height, style.border_color, tonumber(style["border-radius"]) or 3, v.placeholder, is_focus)
         g.ctx.ctx.unsetstyle()
     elseif v.etype == "check" then
         rapi.draw_checkbox(ele.pos.left, ele.pos.top, ele.width, ele.height, v.checked, v.check_type == "radio", is_hover, is_focus)
@@ -679,6 +805,21 @@ local function hit_test_element(screen_x, screen_y)
                     best_eid   = eid
                 end
             end
+        end
+    end
+
+    -- Atomic interactive controls (like <button>) own hits on all their inner text/icon children
+    if best_ele then
+        local cur_pid = best_ele.pid
+        while cur_pid do
+            local anc = element_ids[cur_pid]
+            if not anc then break end
+            local albl = anc.dom_node and anc.dom_node.label and anc.dom_node.label:lower() or ""
+            if albl == "button" and not is_node_hidden(anc) then
+                best_ele = anc
+                break
+            end
+            cur_pid = anc.pid
         end
     end
 
@@ -968,7 +1109,20 @@ local function addaabbnode(element, style)
     local newaabb = ltreelib.createAABB(left, top, right, bottom)
     local node    = ltreelib.createNode(newaabb, element, zindex)
     local parent  = element_nodes[element.pid]
-    ltreelib.add(ltree, node, parent)
+    if style and style.display == "none" then
+        if not ltree.root then
+            ltree.root = node
+        else
+            local p = parent or ltree.root
+            node.parent = p
+            tinsert(p.children, node)
+        end
+    else
+        ltreelib.add(ltree, node, parent)
+        if (element.width or 0) > 0 or (element.height or 0) > 0 then
+            ltreelib.update(node, node.aabb)
+        end
+    end
     element_nodes[element.id] = node
 end
 
@@ -981,9 +1135,12 @@ local function addelement(g, style, attribs, dom_node)
     element.etype      = style.etype
     element.display    = style.display
     element.background = { color = style["background-color"] or "#aaaaaa" }
-    element.margin     = { top = style.margin.top or 0, bottom = style.margin.bottom or 0, left = style.margin.left or 0, right = style.margin.right or 0 }
-    element.padding    = { top = style.padding.top or 0, bottom = style.padding.bottom or 0, left = style.padding.left or 0, right = style.padding.right or 0 }
-    element.border     = { top = style.border.top or 0, bottom = style.border.bottom or 0, left = style.border.left or 0, right = style.border.right or 0 }
+    local sm = (type(style.margin) == "table") and style.margin or {}
+    local sp = (type(style.padding) == "table") and style.padding or {}
+    local sb = (type(style.border) == "table") and style.border or {}
+    element.margin     = { top = tonumber(sm.top) or 0, bottom = tonumber(sm.bottom) or 0, left = tonumber(sm.left) or 0, right = tonumber(sm.right) or 0 }
+    element.padding    = { top = tonumber(sp.top) or 0, bottom = tonumber(sp.bottom) or 0, left = tonumber(sp.left) or 0, right = tonumber(sp.right) or 0 }
+    element.border     = { top = tonumber(sb.top) or 0, bottom = tonumber(sb.bottom) or 0, left = tonumber(sb.left) or 0, right = tonumber(sb.right) or 0 }
     element.pos        = { top = g.cursor.top, left = g.cursor.left }
     element.width      = tonumber(style.width) or 0
     element.height     = tonumber(style.height) or 0

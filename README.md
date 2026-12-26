@@ -1,11 +1,11 @@
 # luajit-html-engine
 A luajit html web rendering engine.
 
-Compliance screenshot:
-![alt text](/media/screenshot-2026-12-20_12-08.png)
+First proto screenshot:
+![alt text](/media/screenshot-ui-test.png)
 
-Current test ui screenshot:
-![alt text](/media/screenshot-2026-12-20_12-15.png)
+Compliance Index:
+![alt text](/media/screenshot-compliance-test.png)
 
 ## Overview 
 Initially this will be built with minimal external input - please DO NOT submit PRs, they will be ignored. 

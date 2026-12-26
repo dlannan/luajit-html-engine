@@ -33,7 +33,8 @@ local dom = {
     scripts    = {},
     title      = "Untitled",
     base_url   = "",
-    js_runner  = nil, -- callback(code, filename) wired by browser.lua
+    js_runner         = nil, -- callback(code, filename) wired by browser.lua
+    on_before_scripts = nil, -- callback(url, frame) wired by browser.lua
 }
 
 -- Inheritable CSS properties per CSS Cascading Level 4.
@@ -43,7 +44,6 @@ local dom = {
 local INHERITED_PROPS = {
     ["color"]           = true,
     ["font-family"]     = true,
-    ["line-height"]     = true,
     ["text-align"]      = true,
     ["text-transform"]  = true,
     ["letter-spacing"]  = true,
@@ -52,6 +52,23 @@ local INHERITED_PROPS = {
     ["visibility"]      = true,
     ["cursor"]          = true,
     ["list-style-type"] = true,
+}
+
+-- CSS properties whose runtime fields on `style` hold strict Lua numbers or
+-- tables ({top,right,bottom,left} or RGBA). Raw cascaded CSS strings for these
+-- keys are stored in `style._css` so UA element defaults / pre-open helpers
+-- never crash by indexing a string or comparing a string with a number.
+local TYPED_CSS_PROPS = {
+    ["margin"]           = true,
+    ["padding"]          = true,
+    ["border"]           = true,
+    ["width"]            = true,
+    ["height"]           = true,
+    ["border-radius"]    = true,
+    ["opacity"]          = true,
+    ["z-index"]          = true,
+    ["color"]            = true,
+    ["background-color"] = true,
 }
 
 local styleempty = {
@@ -264,14 +281,15 @@ local function compute_cascaded_style(xml, parent_style, viewport)
     local style = deepcopy(styleempty)
     style.pstyle = parent_style
     style.css_vars = {}
+    style._css = {}
     if parent_style then
         if parent_style.css_vars then
             for vk, vv in pairs(parent_style.css_vars) do
                 style.css_vars[vk] = vv
             end
         end
-        style.textsize      = parent_style.textsize or style.textsize
-        style.linesize      = parent_style.linesize or style.linesize
+        style.textsize      = tonumber(parent_style.textsize) or style.textsize
+        style.linesize      = tonumber(parent_style.linesize) or style.linesize
         style.fontweight    = parent_style.fontweight
         style.fontstyle     = parent_style.fontstyle
         style.fontface      = parent_style.fontface
@@ -281,7 +299,13 @@ local function compute_cascaded_style(xml, parent_style, viewport)
         end
         for prop in pairs(INHERITED_PROPS) do
             if parent_style[prop] ~= nil then
-                style[prop] = parent_style[prop]
+                if prop == "color" then
+                    if type(parent_style.color) == "table" then
+                        style.color = parent_style.color
+                    end
+                else
+                    style[prop] = parent_style[prop]
+                end
             end
         end
     end
@@ -305,7 +329,8 @@ local function compute_cascaded_style(xml, parent_style, viewport)
         return a.order < b.order
     end)
 
-    -- Apply normal declarations first, tracking !important overrides
+    -- Collect cascaded declarations into raw_css (respecting specificity, inline, !important)
+    local raw_css = style._css
     local imp_props = {}
     for _, rule in ipairs(matched) do
         for vk, vv in pairs(rule.custom_vars or {}) do
@@ -316,7 +341,7 @@ local function compute_cascaded_style(xml, parent_style, viewport)
                 if rule.important[k] then
                     imp_props[k] = v
                 elseif imp_props[k] == nil then
-                    style[k] = v
+                    raw_css[k] = v
                 end
             end
         end
@@ -334,7 +359,7 @@ local function compute_cascaded_style(xml, parent_style, viewport)
                 if iimp[k] then
                     imp_props[k] = v
                 elseif imp_props[k] == nil then
-                    style[k] = v
+                    raw_css[k] = v
                 end
             end
         end
@@ -342,13 +367,17 @@ local function compute_cascaded_style(xml, parent_style, viewport)
 
     -- Apply !important declarations last
     for k, v in pairs(imp_props) do
-        style[k] = v
+        raw_css[k] = v
     end
 
-    -- Resolve any var(--name, fallback) references across string properties
-    for k, v in pairs(style) do
+    -- Resolve var(--name, fallback) references and mirror non-colliding keys onto style
+    for k, v in pairs(raw_css) do
         if type(v) == "string" and v:find("var(", 1, true) then
-            style[k] = pcss.resolve_css_vars(v, style.css_vars)
+            v = pcss.resolve_css_vars(v, style.css_vars)
+            raw_css[k] = v
+        end
+        if not TYPED_CSS_PROPS[k] then
+            style[k] = v
         end
     end
 
@@ -364,21 +393,21 @@ local function make_text_style(currstyle)
     style.pstyle        = currstyle
     style.etype         = "text"
     style.display       = (currstyle and currstyle.display == "none") and "none" or "inline"
-    style.textsize      = (currstyle and currstyle.textsize) or style.textsize
-    style.linesize      = (currstyle and currstyle.linesize) or style.linesize
+    style.textsize      = (currstyle and tonumber(currstyle.textsize)) or style.textsize
+    style.linesize      = (currstyle and tonumber(currstyle.linesize)) or style.linesize
     style.fontweight    = currstyle and currstyle.fontweight or nil
     style.fontstyle     = currstyle and currstyle.fontstyle or nil
     style.fontface      = currstyle and currstyle.fontface or nil
-    style.color         = currstyle and currstyle.color or nil
-    style["color"]      = currstyle and currstyle["color"] or nil
+    local pcol          = currstyle and currstyle.color
+    style.color         = (type(pcol) == "table") and pcol or nil
     style["text-align"] = currstyle and currstyle["text-align"] or nil
     style.text_transform = currstyle and currstyle.text_transform or nil
     style.white_space   = currstyle and currstyle.white_space or nil
     style.visibility    = (currstyle and currstyle.visibility) or "visible"
-    style.opacity       = (currstyle and currstyle.opacity) or 1.0
+    style.opacity       = (currstyle and tonumber(currstyle.opacity)) or 1.0
     style.list          = currstyle and currstyle.list or nil
     -- Preserve right margin from parent so word wrapping respects blockquote/container margins
-    style.margin.right  = (currstyle and currstyle.margin and currstyle.margin.right) or 0
+    style.margin.right  = (currstyle and type(currstyle.margin) == "table" and tonumber(currstyle.margin.right)) or 0
     return style
 end
 
@@ -492,16 +521,23 @@ dom.loadxmlfile = function(self, filename, frame, cursor)
 end
 
 dom.loadxmldata = function(self, data, frame, cursor)
+    layout.reset()
+    if cursor then
+        cursor.top          = 0.0
+        cursor.left         = 0.0
+        cursor.element_top  = nil
+        cursor.element_left = nil
+    end
     dom.ctx = {
         frame     = frame,
         cursor    = cursor,
         lineboxes = {},
     }
     dom.renderCtx = self.renderCtx
-    stylestack = { deepcopy(styleempty) }
-    dom.styles = {}
-    dom.scripts = {}
-    curr_node = dom.root
+    curr_node = dom.reset()
+    if type(data) == "string" then
+        data = xmlp.parse(data)
+    end
     dom.loadxml(data)
 end
 
@@ -536,6 +572,9 @@ dom.loadxml = function(xmldata)
         end,
         post = function() end,
     }, nil)
+    if type(dom.on_before_scripts) == "function" then
+        dom.on_before_scripts(dom.base_url or "", dom.ctx and dom.ctx.frame)
+    end
     dom.processscripts()
 end
 

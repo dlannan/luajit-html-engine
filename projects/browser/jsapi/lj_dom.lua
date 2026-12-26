@@ -28,7 +28,10 @@ local storage_store = {
 }
 
 dom.generateNodeId = function()
-    dom.nodeid = dom.nodeid + 1
+    dom.nodeid = (dom.nodeid or 0) + 1
+    while dom.elookup and dom.elookup[dom.nodeid] ~= nil do
+        dom.nodeid = dom.nodeid + 1
+    end
     return dom.nodeid
 end
 
@@ -238,6 +241,10 @@ local function register_bridge(ctx, _browser)
         { "dt_storageSet",            storage_set,              3 },
         { "dt_storageRemove",         storage_remove,           2 },
         { "dt_storageClear",          storage_clear,            1 },
+        { "dt_getDocumentTree",       dom.getDocumentTree,      0 },
+        { "dt_findElementById",       dom.findElementById,      1 },
+        { "dt_querySelectorAll",      dom.querySelectorAllBridge, 1 },
+        { "dt_getDocumentUrl",        dom.getDocumentUrl,       0 },
     }
 
     for _, f in ipairs(funcs) do

@@ -206,4 +206,151 @@ dom.canvasCmd = function(ctx)
     return 0
 end
 
+
+--------------------------------------------------------------------------------
+-- Lua DOM -> Duktape Sync & Live Query Bridge
+-- Allows JS (document.getElementById, querySelector, document.forms, etc.)
+-- to access every element parsed from HTML by Lua's xmlparser / htmldom.
+--------------------------------------------------------------------------------
+local function json_escape(s)
+    s = tostring(s or "")
+    s = s:gsub("\\", "\\\\")
+         :gsub('"', '\\"')
+         :gsub("\n", "\\n")
+         :gsub("\r", "\\r")
+         :gsub("\t", "\\t")
+         :gsub("[%z\1-\31]", function(c) return string.format("\\u%04x", string.byte(c)) end)
+    return '"' .. s .. '"'
+end
+
+local function ensure_node_id(node)
+    if type(node) ~= "table" then return nil end
+    if not node.id then
+        local eid = node.eid
+        if eid and (dom.elookup[eid] == nil or dom.elookup[eid] == node) then
+            node.id = eid
+        else
+            if dom.generateNodeId then
+                node.id = dom.generateNodeId()
+            else
+                dom.nodeid = (dom.nodeid or 0) + 1
+                while dom.elookup and dom.elookup[dom.nodeid] ~= nil do
+                    dom.nodeid = dom.nodeid + 1
+                end
+                node.id = dom.nodeid
+            end
+        end
+    end
+    dom.elookup[node.id] = node
+    return node.id
+end
+
+local function serialize_node_json(node, parent_id)
+    local nid = ensure_node_id(node)
+    local tag = string.lower(tostring(node.label or "div"))
+    local attrs_parts = {}
+    if type(node.xarg) == "table" then
+        for k, v in pairs(node.xarg) do
+            if type(k) == "string" and k ~= "text" then
+                table.insert(attrs_parts, json_escape(k:lower()) .. ":" .. json_escape(v))
+            end
+        end
+    end
+    local txt = ""
+    if tag ~= "script" and tag ~= "style" and tag ~= "svg" then
+        local tparts = {}
+        for i = 1, #node do
+            local c = node[i]
+            if type(c) == "string" then
+                table.insert(tparts, c)
+            elseif type(c) == "table" and c.label == "text" and c.xarg and type(c.xarg.text) == "string" then
+                table.insert(tparts, c.xarg.text)
+            end
+        end
+        txt = table.concat(tparts, "")
+        if #txt > 2048 then txt = txt:sub(1, 2048) end
+    end
+    return string.format(
+        '{"id":%d,"tag":%s,"parentId":%s,"attrs":{%s},"text":%s}',
+        nid,
+        json_escape(tag),
+        parent_id and tostring(parent_id) or "null",
+        table.concat(attrs_parts, ","),
+        json_escape(txt)
+    )
+end
+
+dom.getDocumentTree = function(ctx)
+    local items = {}
+    local function walk(node, parent_id)
+        if type(node) ~= "table" then return end
+        local cur_pid = parent_id
+        if type(node.label) == "string" and node.label ~= "text" then
+            local nid = ensure_node_id(node)
+            table.insert(items, serialize_node_json(node, parent_id))
+            cur_pid = nid
+        end
+        for i = 1, #node do
+            local child = node[i]
+            if type(child) == "table" then
+                walk(child, cur_pid)
+            end
+        end
+    end
+    if dom.xmldoc then
+        walk(dom.xmldoc, nil)
+    end
+    duk.duk_push_string(ctx, "[" .. table.concat(items, ",") .. "]")
+    return 1
+end
+
+dom.findElementById = function(ctx)
+    local raw_id = duk.duk_to_string(ctx, 0)
+    local target = (type(raw_id) == "string") and raw_id or (raw_id ~= nil and ffi.string(raw_id) or "")
+    local found = nil
+    local function walk(node)
+        if found or type(node) ~= "table" then return end
+        if type(node.label) == "string" and node.label ~= "text" and node.xarg and node.xarg.id == target then
+            found = node
+            return
+        end
+        for i = 1, #node do
+            if type(node[i]) == "table" then walk(node[i]) end
+            if found then return end
+        end
+    end
+    if dom.xmldoc then walk(dom.xmldoc) end
+    if found then
+        local pid = (found.parent and type(found.parent.label) == "string") and ensure_node_id(found.parent) or nil
+        duk.duk_push_string(ctx, serialize_node_json(found, pid))
+    else
+        duk.duk_push_null(ctx)
+    end
+    return 1
+end
+
+dom.querySelectorAllBridge = function(ctx)
+    local raw_sel = duk.duk_to_string(ctx, 0)
+    local sel = (type(raw_sel) == "string") and raw_sel or (raw_sel ~= nil and ffi.string(raw_sel) or "")
+    local items = {}
+    if #sel > 0 and dom.query_selector_all then
+        local ok, matches = pcall(dom.query_selector_all, sel)
+        if ok and type(matches) == "table" then
+            for _, node in ipairs(matches) do
+                if type(node) == "table" and type(node.label) == "string" and node.label ~= "text" then
+                    local pid = (node.parent and type(node.parent.label) == "string") and ensure_node_id(node.parent) or nil
+                    table.insert(items, serialize_node_json(node, pid))
+                end
+            end
+        end
+    end
+    duk.duk_push_string(ctx, "[" .. table.concat(items, ",") .. "]")
+    return 1
+end
+
+dom.getDocumentUrl = function(ctx)
+    duk.duk_push_string(ctx, tostring(dom.base_url or ""))
+    return 1
+end
+
 return dom

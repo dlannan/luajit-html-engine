@@ -387,4 +387,80 @@ function M.matches(node, selector_list, state)
     return false
 end
 
+
+--------------------------------------------------------------------------------
+-- Query all matching element descendants in document pre-order
+--------------------------------------------------------------------------------
+function M.query_selector_all(root, selector_list, state)
+    local out = {}
+    if type(root) ~= "table" or type(selector_list) ~= "string" or #selector_list == 0 then
+        return out
+    end
+    local parsed_list = {}
+    for sel in selector_list:gmatch("[^,]+") do
+        local p = M.parse_selector(sel)
+        if p and p.compounds and #p.compounds > 0 then
+            table.insert(parsed_list, p)
+        end
+    end
+    if #parsed_list == 0 then return out end
+
+    local function walk(node)
+        if type(node) ~= "table" then return end
+        if type(node.label) == "string" and node.label ~= "text" then
+            for i = 1, #parsed_list do
+                if M.matches_parsed(node, parsed_list[i], state) then
+                    table.insert(out, node)
+                    break
+                end
+            end
+        end
+        for i = 1, #node do
+            if type(node[i]) == "table" then
+                walk(node[i])
+            end
+        end
+    end
+    walk(root)
+    return out
+end
+
+--------------------------------------------------------------------------------
+-- Query first matching element descendant in document pre-order
+--------------------------------------------------------------------------------
+function M.query_selector(root, selector_list, state)
+    if type(root) ~= "table" or type(selector_list) ~= "string" or #selector_list == 0 then
+        return nil
+    end
+    local parsed_list = {}
+    for sel in selector_list:gmatch("[^,]+") do
+        local p = M.parse_selector(sel)
+        if p and p.compounds and #p.compounds > 0 then
+            table.insert(parsed_list, p)
+        end
+    end
+    if #parsed_list == 0 then return nil end
+
+    local found = nil
+    local function walk(node)
+        if found or type(node) ~= "table" then return end
+        if type(node.label) == "string" and node.label ~= "text" then
+            for i = 1, #parsed_list do
+                if M.matches_parsed(node, parsed_list[i], state) then
+                    found = node
+                    return
+                end
+            end
+        end
+        for i = 1, #node do
+            if type(node[i]) == "table" then
+                walk(node[i])
+                if found then return end
+            end
+        end
+    end
+    walk(root)
+    return found
+end
+
 return M

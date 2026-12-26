@@ -228,7 +228,17 @@ browser.init = function(self)
         jsapi.duk_compile_filename(self.jsctx, shim_path)
     end
 
-    -- Wire <script> runner & interactive navigation/events
+    -- Wire DOM sync hook & <script> runner + interactive navigation/events
+    htmldom.on_before_scripts = function(url, frame)
+        if not self.jsctx then return end
+        local vw = (frame and frame.width) or sapp.sapp_widthf() or 1280
+        local vh = (frame and frame.height) or sapp.sapp_heightf() or 720
+        local code = string.format(
+            "if (typeof _lj_syncDocument === 'function') _lj_syncDocument(%q, %.0f, %.0f);",
+            tostring(url or self.current_url or ""):gsub("[\r\n]", ""), vw, vh
+        )
+        jsapi.duk_safe_eval(self.jsctx, code, "lua_dom_sync")
+    end
     htmldom.js_runner = function(code, filename)
         jsapi.duk_safe_eval(self.jsctx, code, filename)
     end
@@ -289,6 +299,10 @@ browser.on_input = function(self, event)
         self.mouse.x = event.mouse_x
         self.mouse.y = event.mouse_y
         self.chrome_hover = hit_test_chrome(self, event.mouse_x, event.mouse_y)
+        if self.show_chrome and event.mouse_y <= self.chrome_h then
+            htmlevents.update_hover(nil, event.mouse_x, event.mouse_y)
+            return
+        end
     elseif etype == tonumber(sg.SAPP_EVENTTYPE_MOUSE_DOWN) and event.mouse_button == sg.SAPP_MOUSEBUTTON_LEFT then
         if self.show_chrome and event.mouse_y <= self.chrome_h then
             local btn_id = hit_test_chrome(self, event.mouse_x, event.mouse_y)

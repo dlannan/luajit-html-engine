@@ -19,6 +19,7 @@ local select_el      = require("engine.libs.elements.select")
 local fieldset_el    = require("engine.libs.elements.fieldset")
 local progress_el    = require("engine.libs.elements.progress")
 local meta_head      = require("engine.libs.elements.meta_head")
+local svg_legacy     = require("engine.libs.elements.svg_legacy")
 
 -- Headings
 htmlelements["h1"] = headings
@@ -104,6 +105,17 @@ htmlelements["title"]    = require("engine.libs.elements.head_title")
 htmlelements["meta"]     = meta_head
 htmlelements["base"]     = meta_head
 htmlelements["noscript"] = meta_head
+htmlelements["template"] = svg_legacy.template
+
+-- Inline SVG & Legacy HTML Tags
+htmlelements["svg"]      = svg_legacy.svg
+for _, tag in ipairs({ "path", "g", "defs", "use", "rect", "circle", "ellipse", "line", "polyline", "polygon", "clippath", "lineargradient", "radialgradient", "stop", "mask", "symbol", "desc", "metadata", "filter", "fegaussianblur", "feoffset", "feblend", "fecolormatrix" }) do
+    htmlelements[tag] = svg_legacy.svg_child
+end
+htmlelements["center"]   = svg_legacy.center
+htmlelements["nobr"]     = svg_legacy.nobr
+htmlelements["font"]     = svg_legacy.font
+htmlelements["wbr"]      = svg_legacy.wbr
 
 return {
     FONT_SIZES     = libstyle.FONT_SIZES,

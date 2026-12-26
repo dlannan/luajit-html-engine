@@ -6,17 +6,20 @@ return {
         local pstyle = style.pstyle
         if not (pdim and pstyle and style.etype == "text") then return end
         local align = pstyle["text-align"]
+        if type(align) == "string" then
+            align = align:match("^%s*(.-)%s*$"):lower()
+        end
         if align ~= "center" and align ~= "right" then return end
 
-        local pwidth = pstyle.maxwidth or pstyle.width
+        local pwidth = tonumber(pstyle.maxwidth) or tonumber(pstyle.width)
         if not pwidth or pwidth <= 0 then
             local fw = (g and g.frame and g.frame.width) or 800
-            local ml = (pstyle.margin and pstyle.margin.left) or 0
-            local mr = (pstyle.margin and pstyle.margin.right) or 0
-            pwidth = math.max(element.width or 0, fw - ml - mr)
+            local ml = (type(pstyle.margin) == "table" and tonumber(pstyle.margin.left)) or 0
+            local mr = (type(pstyle.margin) == "table" and tonumber(pstyle.margin.right)) or 0
+            pwidth = math.max(tonumber(element.width) or 0, fw - ml - mr)
         end
 
-        local ew = element.width or 0
+        local ew = tonumber(element.width) or 0
         if pwidth <= ew then return end
 
         local moveX = 0

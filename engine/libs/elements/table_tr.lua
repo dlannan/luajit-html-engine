@@ -20,6 +20,8 @@ return {
         tr.rows = {}
         if parent_table then
             table.insert(parent_table.table, tr.rows)
+            parent_table.table_rows = parent_table.table_rows or {}
+            table.insert(parent_table.table_rows, tr)
         end
     end,
 
@@ -28,10 +30,10 @@ return {
         if element then
             local obj = layout.getelementdim(element.id)
             if obj then
-                element.width  = obj.maxX - obj.minX
-                element.height = obj.maxY - obj.minY
+                element.width  = math.max(element.width or 0, obj.maxX - element.pos.left)
+                element.height = math.max(element.height or 0, obj.maxY - element.pos.top)
             end
-            layout.updateelement(element.id, element)
+            layout.updateelement(element.id, element, true)
             if style.pstyle and element.height > (style.pstyle.linesize or 0) then
                 style.pstyle.linesize = element.height
             end

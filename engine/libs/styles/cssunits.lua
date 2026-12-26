@@ -1,26 +1,72 @@
 --------------------------------------------------------------------------------
--- CSS Values & Units Level 4 Resolver (px, em, rem, %, vw, vh, pt, ch, calc())
--- Also parses 1/2/3/4-value box shorthands and border shorthands.
+-- CSS Values, Units & calc()/min()/max()/clamp() Evaluator for luajit-html-engine
+-- Supports: px, em, rem, %, vw, vh, vmin, vmax, dvw, dvh, svw, svh, lvw, lvh,
+--           pt, pc, in, cm, mm, q, ch, ex, calc(), min(), max(), clamp(),
+--           and 1/2/3/4-value box & border shorthands.
 --------------------------------------------------------------------------------
 local csscolors = require("engine.libs.styles.csscolors")
 
 local DEFAULT_ROOT_FONT = 16.0
 
---------------------------------------------------------------------------------
--- Resolve a single CSS length token into pixels
--- ctx: { font_size, root_font_size, parent_size, viewport_w, viewport_h }
---------------------------------------------------------------------------------
-local resolve_length
+local IGNORED_KEYWORDS = {
+    [""]            = true,
+    ["auto"]        = true,
+    ["none"]        = true,
+    ["normal"]      = true,
+    ["initial"]     = true,
+    ["inherit"]     = true,
+    ["unset"]       = true,
+    ["revert"]      = true,
+    ["fit-content"] = true,
+    ["min-content"] = true,
+    ["max-content"] = true,
+    ["available"]   = true,
+    ["stretch"]     = true,
+}
 
+local resolve_length -- forward declaration
+
+--------------------------------------------------------------------------------
+-- Split top-level comma-separated arguments inside min()/max()/clamp()
+--------------------------------------------------------------------------------
+local function split_args(str)
+    local args = {}
+    if type(str) ~= "string" then return args end
+    local buf = {}
+    local depth = 0
+    for i = 1, #str do
+        local ch = str:sub(i, i)
+        if ch == "(" then
+            depth = depth + 1
+            table.insert(buf, ch)
+        elseif ch == ")" then
+            depth = math.max(0, depth - 1)
+            table.insert(buf, ch)
+        elseif ch == "," and depth == 0 then
+            table.insert(args, table.concat(buf))
+            buf = {}
+        else
+            table.insert(buf, ch)
+        end
+    end
+    if #buf > 0 then
+        table.insert(args, table.concat(buf))
+    end
+    return args
+end
+
+--------------------------------------------------------------------------------
+-- Recursive-descent arithmetic evaluator for CSS calc(...)
+--------------------------------------------------------------------------------
 local function eval_calc(expr, ctx)
-    -- Replace individual length tokens inside calc() with numeric pixel values
-    local resolved = expr:gsub("([%-+]?%d*%.?%d+)(%a*%%?)", function(num, unit)
-        if unit == "" then return num end
+    if type(expr) ~= "string" then return nil end
+
+    -- Replace unit literals (e.g., 100%, 2rem, 20px, 50vw) with numeric pixel values
+    local resolved = expr:gsub("(%d*%.?%d+)([a-zA-Z%%]+)", function(num, unit)
         local px = resolve_length(num .. unit, ctx)
-        return tostring(px or tonumber(num) or 0)
+        return tostring(px or 0)
     end)
 
-    -- Safe arithmetic tokenizer/evaluator (supports +, -, *, /, parentheses)
     local pos = 1
     local len = #resolved
 
@@ -37,10 +83,10 @@ local function eval_calc(expr, ctx)
         local ch = resolved:sub(pos, pos)
         if ch == "(" then
             pos = pos + 1
-            local v = parse_expr()
+            local val = parse_expr()
             skip_ws()
             if resolved:sub(pos, pos) == ")" then pos = pos + 1 end
-            return v
+            return val
         elseif ch == "-" then
             pos = pos + 1
             return -parse_factor()
@@ -102,26 +148,60 @@ resolve_length = function(val, ctx)
     if type(val) ~= "string" then return nil end
 
     ctx = ctx or {}
-    local font_size      = ctx.font_size or 14.0
-    local root_font_size = ctx.root_font_size or DEFAULT_ROOT_FONT
-    local parent_size    = ctx.parent_size or 0
-    local vw             = ctx.viewport_w or 1280
-    local vh             = ctx.viewport_h or 720
+    local font_size      = tonumber(ctx.font_size) or 14.0
+    local root_font_size = tonumber(ctx.root_font_size) or DEFAULT_ROOT_FONT
+    local parent_size    = tonumber(ctx.parent_size) or 0
+    local vw             = tonumber(ctx.viewport_w) or 1280
+    local vh             = tonumber(ctx.viewport_h) or 720
 
     local s = val:match("^%s*(.-)%s*$"):lower()
-    if s == "" or s == "auto" or s == "none" or s == "normal" or s == "initial" then
+    if IGNORED_KEYWORDS[s] then
         return nil
     end
 
-    -- Named border widths / font sizes
+    -- Named border widths
     if s == "thin" then return 1 end
     if s == "medium" then return 3 end
     if s == "thick" then return 5 end
 
-    -- calc(...) expression
+    -- CSS Math functions: calc(), min(), max(), clamp()
     local calc_inner = s:match("^calc%((.+)%)$")
     if calc_inner then
         return eval_calc(calc_inner, ctx)
+    end
+
+    local min_inner = s:match("^min%((.+)%)$")
+    if min_inner then
+        local best = nil
+        for _, arg in ipairs(split_args(min_inner)) do
+            local v = resolve_length(arg, ctx)
+            if v and (best == nil or v < best) then best = v end
+        end
+        return best
+    end
+
+    local max_inner = s:match("^max%((.+)%)$")
+    if max_inner then
+        local best = nil
+        for _, arg in ipairs(split_args(max_inner)) do
+            local v = resolve_length(arg, ctx)
+            if v and (best == nil or v > best) then best = v end
+        end
+        return best
+    end
+
+    local clamp_inner = s:match("^clamp%((.+)%)$")
+    if clamp_inner then
+        local args = split_args(clamp_inner)
+        if #args >= 3 then
+            local lo  = resolve_length(args[1], ctx)
+            local mid = resolve_length(args[2], ctx)
+            local hi  = resolve_length(args[3], ctx)
+            if lo and mid and hi then
+                return math.max(lo, math.min(mid, hi))
+            end
+        end
+        return nil
     end
 
     local num_str, unit = s:match("^(%-?%d*%.?%d+)(.*)$")
@@ -138,9 +218,9 @@ resolve_length = function(val, ctx)
         return num * root_font_size
     elseif unit == "%" then
         return (num / 100.0) * parent_size
-    elseif unit == "vw" then
+    elseif unit == "vw" or unit == "dvw" or unit == "svw" or unit == "lvw" then
         return (num / 100.0) * vw
-    elseif unit == "vh" then
+    elseif unit == "vh" or unit == "dvh" or unit == "svh" or unit == "lvh" then
         return (num / 100.0) * vh
     elseif unit == "vmin" then
         return (num / 100.0) * math.min(vw, vh)
@@ -156,10 +236,14 @@ resolve_length = function(val, ctx)
         return num * (96.0 / 2.54)
     elseif unit == "mm" then
         return num * (96.0 / 25.4)
+    elseif unit == "q" then
+        return num * (96.0 / 101.6)
     elseif unit == "ch" then
         return num * (font_size * 0.55)
+    elseif unit == "ex" then
+        return num * (font_size * 0.50)
     end
-    return num
+    return nil
 end
 
 --------------------------------------------------------------------------------
@@ -200,7 +284,7 @@ local function parse_box_shorthand(str, ctx)
     local parts = split_values(str)
     local vals = {}
     for i, tok in ipairs(parts) do
-        if tok == "auto" then
+        if tok:lower() == "auto" then
             vals[i] = "auto"
         else
             vals[i] = resolve_length(tok, ctx) or 0

@@ -118,9 +118,10 @@ end
 
 function delete_timer( ctx )
 	local id = duk.duk_get_int(ctx, 0)
-	table.remove(browser.timers, id)
-	if(browser.timers[id] == nil) then return 0 end
-	browser.timers_count = browser.timers_count - 1
+	if browser.timers[id] ~= nil then
+		browser.timers[id] = nil
+		browser.timers_count = math.max(0, browser.timers_count - 1)
+	end
 	return 0
 end 
 

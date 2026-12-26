@@ -802,5 +802,357 @@ check(string.format("All %d HTML test documents parse, lay out & render cleanly"
 check("Zero <script> source code leaks into rendered text ops",
     script_leaks == 0, "leaks=" .. tostring(script_leaks))
 
+
+--------------------------------------------------------------------------------
+-- 14. Real-World Web & CSS Type-Safety Resilience (Google-style markup/CSS)
+--------------------------------------------------------------------------------
+suite("14. Real-World Web & CSS Type-Safety Resilience")
+
+-- 14a. CSS math functions min(), max(), clamp() and ignored keywords
+check("cssunits supports min(), max(), clamp() and rejects auto/inherit/fit-content",
+    cssunits.resolve_length("min(584px, 90vw)", { viewport_w = 1000 }) == 584 and
+    cssunits.resolve_length("max(120px, 10%)", { parent_size = 800 }) == 120 and
+    cssunits.resolve_length("clamp(12px, 2vw, 24px)", { viewport_w = 1000 }) == 20 and
+    cssunits.resolve_length("auto", {}) == nil and
+    cssunits.resolve_length("inherit", {}) == nil and
+    cssunits.resolve_length("fit-content", {}) == nil)
+
+-- 14b. Real-world Google-style page with keyword height/width/line-height, margin: 0 auto,
+--      opacity: inherit, z-index: auto, border: none, <center>, <nobr>, <font>, <svg>, <template>
+local google_like_html = [[<!doctype html>
+<html>
+<head>
+  <title>Search Engine</title>
+  <style>
+    html, body { height: 100%; margin: 0; padding: 0; font-size: small; line-height: normal; }
+    body { font-family: arial, sans-serif; color: #202124; background: #fff; }
+    a { color: #1a0dab; line-height: 24px; text-decoration: none; }
+    .bar { width: min(584px, 90vw); height: auto; margin: 0 auto; border: 1px solid #dfe1e5; border-radius: 24px; padding: 8px 16px; z-index: auto; opacity: inherit; }
+    .zero-ws { font-size: 0; line-height: 1.5; }
+    .btn { font-size: 14px; font-weight: 600; font-style: italic; line-height: 120%; border: none; height: fit-content; width: auto; }
+    p { margin: 0 auto; line-height: inherit; }
+  </style>
+</head>
+<body>
+  <div id="topbar"><nobr><a href="https://mail.example.com">Mail</a> <a href="https://images.example.com">Images</a></nobr></div>
+  <center>
+    <svg width="24" height="24"><title>HiddenSVGTitle</title><path d="M0 0 L10 10"/></svg>
+    <template><p>HiddenTemplateText</p></template>
+    <form action="/search">
+      <div class="bar"><input id="q" type="text" value="luajit"></div>
+      <div class="zero-ws">
+        <input class="btn" type="submit" value="Search">
+        <input class="btn" type="submit" value="Feeling Lucky">
+      </div>
+    </form>
+    <p id="footer-p"><font size="-1" color="#70757a">Powered by LuaJIT<wbr>HTML</font></p>
+  </center>
+</body>
+</html>]]
+
+local ok_rw, rw_err = pcall(function()
+    htmle.dirty = true
+    htmlr.loaddata(mock_ctx, google_like_html)
+    draw_ops = {}
+    htmlr.render({ left = 20, top = 48 })
+    layout.dispatch_mouse_move(200, 120)
+    layout.dispatch_scroll(0, -2)
+    htmlr.render({ left = 20, top = 48 })
+end)
+check("Real-world Google-style HTML+CSS parses, lays out & renders with zero type errors",
+    ok_rw and #draw_ops > 0, tostring(rw_err or ("ops=" .. tostring(#draw_ops))))
+
+local fp = find_dom_by_id(htmldom.xmldoc, "footer-p")
+local q_in = find_dom_by_id(htmldom.xmldoc, "q")
+check("Typed style invariants hold after cascade (linesize/height/width numeric, margin/padding/border tables)",
+    fp and fp.style and
+    type(fp.style.linesize) == "number" and
+    type(fp.style.height) == "number" and
+    type(fp.style.width) == "number" and
+    type(fp.style.margin) == "table" and
+    type(fp.style.padding) == "table" and
+    type(fp.style.border) == "table" and
+    q_in and q_in.style and type(q_in.style.linesize) == "number")
+
+local svg_leak, tmpl_leak = false, false
+for _, op in ipairs(draw_ops) do
+    if op.op == "text" and op.text then
+        if op.text:find("HiddenSVGTitle", 1, true) then svg_leak = true end
+        if op.text:find("HiddenTemplateText", 1, true) then tmpl_leak = true end
+    end
+end
+check("Inline <svg> metadata and <template> contents do not leak into rendered text",
+    (not svg_leak) and (not tmpl_leak), "svg_leak=" .. tostring(svg_leak) .. ", tmpl_leak=" .. tostring(tmpl_leak))
+
+
+--------------------------------------------------------------------------------
+-- 15. LuaJIT <-> Duktape DOM Bridge & Script Lifecycle Hook
+--------------------------------------------------------------------------------
+suite("15. LuaJIT <-> Duktape DOM Bridge & Script Lifecycle")
+
+local hook_order = {}
+local synced_url = nil
+htmldom.on_before_scripts = function(url, frame)
+    table.insert(hook_order, "sync")
+    synced_url = url
+end
+htmldom.js_runner = function(code, filename)
+    table.insert(hook_order, "script:" .. tostring(filename))
+end
+
+local bridge_html = [[<!doctype html>
+<html>
+  <head><title>Bridge Test</title></head>
+  <body>
+    <form name="f" action="/search">
+      <input id="tsuid_demo_1" name="q" type="text" value="hello">
+      <input id="gbv" type="hidden" value="1">
+    </form>
+    <script>document.getElementById("tsuid_demo_1").onclick = function(){};</script>
+  </body>
+</html>]]
+
+htmle.dirty = true
+htmlr.loaddata(mock_ctx, bridge_html)
+htmldom.on_before_scripts = nil
+htmldom.js_runner = nil
+
+check("on_before_scripts fires BEFORE inline <script> execution",
+    hook_order[1] == "sync" and hook_order[2] == "script:<inline-script-1>",
+    table.concat(hook_order, ", "))
+
+-- Verify lj_dom_element bridge serializers with a minimal duktape stub
+local duk_pushed = {}
+local prev_duk = package.loaded["duktape"]
+package.loaded["duktape"] = {
+    duk_push_string  = function(_, s) duk_pushed[#duk_pushed + 1] = s end,
+    duk_push_null    = function() duk_pushed[#duk_pushed + 1] = nil end,
+    duk_push_boolean = function(_, b) duk_pushed[#duk_pushed + 1] = (b ~= 0) end,
+    duk_push_int     = function(_, n) duk_pushed[#duk_pushed + 1] = n end,
+    duk_to_string    = function(_, i) return duk_pushed[i + 1] or "" end,
+    duk_get_int      = function(_, i) return duk_pushed[i + 1] or 0 end,
+    duk_get_number   = function(_, i) return duk_pushed[i + 1] or 0 end,
+}
+package.loaded["projects.browser.jsapi.lj_dom_element"] = nil
+require("projects.browser.jsapi.lj_dom_element")
+
+duk_pushed = {}
+htmldom.getDocumentTree(nil)
+local tree_json = duk_pushed[1] or ""
+check("dt_getDocumentTree serializes parsed Lua DOM elements including id & form controls",
+    tree_json:find('"tsuid_demo_1"', 1, true) ~= nil and
+    tree_json:find('"gbv"', 1, true) ~= nil and
+    tree_json:find('"tag":"form"', 1, true) ~= nil,
+    "len=" .. tostring(#tree_json))
+
+duk_pushed = { "tsuid_demo_1" }
+htmldom.findElementById(nil)
+local found_json = duk_pushed[2] or ""
+check("dt_findElementById locates Lua-parsed DOM element by id",
+    found_json:find('"id":', 1, true) ~= nil and found_json:find('"tsuid_demo_1"', 1, true) ~= nil,
+    found_json)
+
+local qs_one = htmldom.query_selector("form input#tsuid_demo_1")
+local qs_all = htmldom.query_selector_all("form input")
+check("htmldom.query_selector & query_selector_all resolve CSS3 selectors on live DOM",
+    qs_one ~= nil and qs_one.xarg and qs_one.xarg.id == "tsuid_demo_1" and #qs_all == 2,
+    "count=" .. tostring(#qs_all))
+
+duk_pushed = { "form input" }
+htmldom.querySelectorAllBridge(nil)
+local qsa_json = duk_pushed[2] or ""
+check("dt_querySelectorAll executes real cssselector.query_selector_all and returns JSON",
+    qsa_json:find('"tsuid_demo_1"', 1, true) ~= nil and qsa_json:find('"gbv"', 1, true) ~= nil,
+    qsa_json)
+
+package.loaded["duktape"] = prev_duk
+
+
+--------------------------------------------------------------------------------
+-- 16. Button Hit-Area Accuracy & Container Containment Regression Suite
+--------------------------------------------------------------------------------
+print("\n--- 16. Button Hit-Area & Container Containment ---")
+
+do
+    local htmllayout = require("engine.libs.htmllayout")
+    local btn_html = [[<!doctype html><html><body style="padding:20px;">
+        <button id="b-plain">Click Me</button>
+        <button id="b-rich"><i><b>Styled Label</b></i></button>
+        <button id="b-sized" style="width:180px;height:44px;">Big Button</button>
+        <input id="b-submit" type="submit" value="Send Form">
+    </body></html>]]
+    htmlr.rendersize(960, 600)
+    htmle.dirty = true
+    htmlr.loaddata(mock_ctx, btn_html)
+    htmlr.render({ left = 20, top = 50 })
+
+    local ids = { "b-plain", "b-rich", "b-sized", "b-submit" }
+    local all_btn_ok = true
+    local btn_err = ""
+    for _, bid in ipairs(ids) do
+        local node = htmldom.query_selector("#" .. bid)
+        local el = node and htmllayout.getelement(node.eid) or nil
+        if not (node and el and el.width > 20 and el.height > 15) then
+            all_btn_ok = false; btn_err = "missing/invalid #" .. bid; break
+        end
+        if bid == "b-sized" and (math.abs(el.width - 180) > 0.5 or math.abs(el.height - 44) > 0.5) then
+            all_btn_ok = false; btn_err = string.format("b-sized %.1fx%.1f ~= 180x44", el.width, el.height); break
+        end
+        local sx, sy = el.pos.left + 20, el.pos.top + 50
+        local inside_pts = {
+            { sx + 1, sy + 1 },
+            { sx + el.width * 0.5, sy + el.height * 0.5 },
+            { sx + el.width - 1, sy + el.height - 1 },
+            { sx + 1, sy + el.height - 1 },
+            { sx + el.width - 1, sy + 1 },
+        }
+        for _, pt in ipairs(inside_pts) do
+            local hit = htmllayout.hit_test_dom(pt[1], pt[2])
+            if hit ~= node then
+                all_btn_ok = false
+                btn_err = string.format("inside #%s hit <%s>", bid, tostring(hit and hit.label))
+                break
+            end
+        end
+        if not all_btn_ok then break end
+        local outside_pts = {
+            { sx - 2, sy + el.height * 0.5 },
+            { sx + el.width + 2, sy + el.height * 0.5 },
+            { sx + el.width * 0.5, sy - 2 },
+            { sx + el.width * 0.5, sy + el.height + 2 },
+        }
+        for _, pt in ipairs(outside_pts) do
+            local hit = htmllayout.hit_test_dom(pt[1], pt[2])
+            if hit == node then
+                all_btn_ok = false
+                btn_err = string.format("outside #%s unexpectedly hit button", bid)
+                break
+            end
+        end
+        if not all_btn_ok then break end
+    end
+    check("<button> & <input type=submit> hit-test matches exact rendered box across corners, center & nested tags", all_btn_ok, btn_err)
+
+    local b_plain = htmldom.query_selector("#b-plain")
+    local el_plain = b_plain and htmllayout.getelement(b_plain.eid) or nil
+    local clicked = 0
+    if b_plain and el_plain then
+        htmlevents.add_listener(b_plain, "click", function() clicked = clicked + 1 end, false)
+        local sx, sy = el_plain.pos.left + 20, el_plain.pos.top + 50
+        htmllayout.dispatch_mouse_down(sx + el_plain.width * 0.5, sy + el_plain.height * 0.5, 0)
+        htmllayout.dispatch_mouse_up(sx + 2, sy + el_plain.height * 0.5, 0)
+    end
+    check("<button> click fires reliably when pressing center text and releasing near button edge", clicked == 1, "clicked=" .. tostring(clicked))
+
+    -- Verify zero container overflows across all 25 HTML pages at desktop (1400x830) & narrow (760x600) viewports
+    local all_pages = {
+        "projects/browser/data/html/index.html",
+        "projects/browser/data/html/sample01.html",
+        "projects/browser/data/html/sample02-forms.html",
+        "projects/browser/data/html/tests/compliance-01-html5-semantic.html",
+        "projects/browser/data/html/tests/compliance-02-css3-cascade-selectors.html",
+        "projects/browser/data/html/tests/compliance-03-flexbox-layout.html",
+        "projects/browser/data/html/tests/compliance-04-grid-layout.html",
+        "projects/browser/data/html/tests/compliance-05-dom-events-js.html",
+        "projects/browser/data/html/tests/compliance-06-interactive-controls.html",
+        "projects/browser/data/html/tests/01-simple-document.html",
+        "projects/browser/data/html/tests/02-inline-vs-block.html",
+        "projects/browser/data/html/tests/03-attributes-quoting.html",
+        "projects/browser/data/html/tests/04-classes-and-ids.html",
+        "projects/browser/data/html/tests/05-css-basic-style.html",
+        "projects/browser/data/html/tests/06-lists-nesting.html",
+        "projects/browser/data/html/tests/07-whitespace-handling.html",
+        "projects/browser/data/html/tests/08-forms-basic.html",
+        "projects/browser/data/html/tests/09-images-links.html",
+        "projects/browser/data/html/tests/10-text-formatting.html",
+        "projects/browser/data/html/tests/css-fonts01.html",
+        "projects/browser/data/html/tests/css-selectors-class.html",
+        "projects/browser/data/html/tests/css-selectors-element.html",
+        "projects/browser/data/html/tests/css-selectors-id.html",
+        "projects/browser/data/html/tests/css-selectors-multi.html",
+        "projects/browser/data/html/tests/css-simple01.html",
+    }
+    local ov_count = 0
+    local first_ov = ""
+    for _, vp in ipairs({ { 1400, 830 }, { 760, 600 } }) do
+        for _, page in ipairs(all_pages) do
+            htmlr.rendersize(vp[1], vp[2])
+            htmle.dirty = true
+            htmlr.load(mock_ctx, page)
+            htmlr.render({ left = 20, top = 50 })
+            local by_id = {}
+            local i = 1
+            while true do
+                local el = htmllayout.getelement(i)
+                if not el then break end
+                by_id[el.id] = el
+                i = i + 1
+            end
+            for idx = 1, i - 1 do
+                local el = by_id[idx]
+                local tag = el.dom_node and el.dom_node.label or el.etype or "?"
+                local p = el.pid and by_id[el.pid] or nil
+                if p and p.width > 0 and el.width > 0 and tag ~= "html" and tag ~= "body" and (not el.style or el.style.display ~= "none") then
+                    if (el.pos.left + el.width) > (p.pos.left + p.width) + 1.0 or
+                       (el.pos.top + el.height) > (p.pos.top + p.height) + 1.0 or
+                       el.pos.left < p.pos.left - 1.0 or
+                       el.pos.top < p.pos.top - 1.0 then
+                        ov_count = ov_count + 1
+                        if first_ov == "" then
+                            first_ov = string.format("%s [%dx%d]: <%s> > <%s>", page:match("[^/]+$"), vp[1], vp[2], tag, tostring(p.etype))
+                        end
+                    end
+                end
+            end
+        end
+    end
+    check("Zero container overflows across all 25 HTML pages at 1400x830 and 760x600", ov_count == 0,
+        "overflows=" .. tostring(ov_count) .. " " .. first_ov)
+
+    -- Specific containment checks for Compliance 02 (.list in .card), Compliance 03 (flex margin gap), Compliance 06 (.row in .panel)
+    htmlr.rendersize(1400, 830)
+    htmle.dirty = true
+    htmlr.load(mock_ctx, "projects/browser/data/html/tests/compliance-02-css3-cascade-selectors.html")
+    htmlr.render({ left = 20, top = 50 })
+    local card = htmldom.query_selector(".card")
+    local list = htmldom.query_selector(".list")
+    local cel = card and htmllayout.getelement(card.eid)
+    local lel = list and htmllayout.getelement(list.eid)
+    check("Compliance 02 .card box fully encloses <ul class=list> rows",
+        cel ~= nil and lel ~= nil and (lel.pos.top + lel.height) <= (cel.pos.top + cel.height),
+        cel and lel and string.format("list_B=%.1f card_B=%.1f", lel.pos.top + lel.height, cel.pos.top + cel.height) or "nil")
+
+    htmle.dirty = true
+    htmlr.load(mock_ctx, "projects/browser/data/html/tests/compliance-03-flexbox-layout.html")
+    htmlr.render({ left = 20, top = 50 })
+    local frow = htmldom.query_selector(".flex-row")
+    local fwrap = htmldom.query_selector(".flex-wrap-box")
+    local frel = frow and htmllayout.getelement(frow.eid)
+    local fwel = fwrap and htmllayout.getelement(fwrap.eid)
+    check("Compliance 03 .flex-row respects margin-bottom above .flex-wrap-box",
+        frel ~= nil and fwel ~= nil and fwel.pos.top >= (frel.pos.top + frel.height + 15),
+        frel and fwel and string.format("row_B=%.1f wrap_T=%.1f", frel.pos.top + frel.height, fwel.pos.top) or "nil")
+
+    htmle.dirty = true
+    htmlr.load(mock_ctx, "projects/browser/data/html/tests/compliance-06-interactive-controls.html")
+    htmlr.render({ left = 20, top = 50 })
+    local panels = htmldom.query_selector_all(".panel")
+    local c6_ok = (#panels == 3)
+    local c6_msg = "panels=" .. tostring(#panels)
+    for _, pnl in ipairs(panels) do
+        local pel = htmllayout.getelement(pnl.eid)
+        local rows = htmldom.query_selector_all(".row", pnl)
+        for _, row in ipairs(rows) do
+            local rel = htmllayout.getelement(row.eid)
+            if not (pel and rel and (rel.pos.top + rel.height) <= (pel.pos.top + pel.height) and (rel.pos.left + rel.width) <= (pel.pos.left + pel.width)) then
+                c6_ok = false
+                c6_msg = "row overflowed panel"
+                break
+            end
+        end
+    end
+    check("Compliance 06 all 3 .panel boxes fully enclose every .row & form control", c6_ok, c6_msg)
+end
+
 print(string.format("\nCompliance Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then os.exit(1) end

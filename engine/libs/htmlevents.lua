@@ -427,13 +427,31 @@ function events.handle_mousedown(target_node, x, y, button)
     end
 end
 
+local function lowest_common_ancestor(a, b)
+    if a == b then return a end
+    if not a or not b then return nil end
+    local ancestors = {}
+    local cur = a
+    while cur do
+        ancestors[cur] = true
+        cur = cur.parent
+    end
+    cur = b
+    while cur do
+        if ancestors[cur] then return cur end
+        cur = cur.parent
+    end
+    return nil
+end
+
 function events.handle_mouseup(target_node, x, y, button)
     local down_node = events.active_node
     events.active_node = nil
     if target_node then
         events.dispatch(target_node, events.create_event("mouseup", { bubbles = true, clientX = x, clientY = y, button = button }))
-        if down_node == target_node then
-            events.dispatch(target_node, events.create_event("click", { bubbles = true, clientX = x, clientY = y, button = button }))
+        local click_target = lowest_common_ancestor(down_node, target_node)
+        if click_target then
+            events.dispatch(click_target, events.create_event("click", { bubbles = true, clientX = x, clientY = y, button = button }))
         end
     end
 end
